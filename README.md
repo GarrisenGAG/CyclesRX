@@ -4,8 +4,22 @@
 RX 470 / 480 / 570 / 580 / 590 (архитектура **gfx803**), которые AMD выпилила из
 ROCm ещё в версии 4.5, а из LLVM — в 18-й.
 
-**Статус: разведка завершена, база разложена, ключевая гипотеза подтверждена
-экспериментом.** Следующий шаг — тулчейн и первый рендер (`docs/05-roadmap.md`).
+**Статус: среда собрана.** Тулчейн gfx803 работает: полное ядро Cycles 5.3 компилируется
+под Polaris и загружается драйверным HIP-рантаймом (`hipModuleLoadData` → OK), см.
+`docs/04-strategy.md`, раздел 5. Идёт сборка Cycles с `WITH_CYCLES_DEVICE_HIP=ON`
+(фаза P2).
+
+## Рабочая среда (что уже готово)
+
+| Что | Где |
+|---|---|
+| Тулчейн gfx803 (HIP SDK 5.7.1 + STL от VS 17.8 + обёртка hipcc) | `tools/toolchain/`, `docs/06-build-windows.md` §7 |
+| Git-дерево Cycles для патчей | `work/cycles` (тег `v5.3.0`, зависимости в `lib/windows_x64`) |
+| Переменные окружения | `work/env.bat` |
+| Сборка CPU / HIP | `work/build-cpu.bat`, `work/build-hip.bat` |
+| Смоук-тест рендера | `work/test-hip.bat` |
+| Патч гейта gfx803 | `patches/cycles-gfx803/0001-hip-allow-gfx8.patch` |
+| Пробники и эксперименты | `tools/probe/`, `tools/exp-gfx803/` |
 
 ## Главный вывод разведки
 

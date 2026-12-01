@@ -116,3 +116,53 @@ reg add "HKLM\SOFTWARE\Khronos\OpenCL\Vendors" /v "C:\Windows\System32\amdocl64.
 - **git-lfs** обязателен: без него `lib/` останется пустым, и CMake упадёт на поиске TBB.
 - **Python без pip**: системный Python 3.14.9 без pip; скрипты Blender используют свой
   Python (bundled), поэтому для `make update` хватает stdlib.
+
+## 7. Тулчейн gfx803 (проверено 2026-12-01)
+
+Схема, которая реально собирает ядра Cycles под Polaris на этой машине:
+
+```
+HIP SDK 5.7.1 (clang 17, device-libs)      C:\Program Files\AMD\ROCm\5.7
+        +
+STL от VS 17.8 (обход error STL1000)       tools/third_party/msvc-stl-1438/stl/inc
+        +
+обёртка hipcc (--genco → clang -c)         tools/toolchain/hipcc/bin/hipcc (+ hipcc.py)
+        ↓
+clang++ -x hip --offload-arch=gfx803 --rocm-path=... --cuda-device-only -O2 -isystem <oldstl> -c
+        ↓
+clang offload bundle (его принимает amdhip64.dll драйвера)
+```
+
+Установка SDK без драйвера (чтобы не сломать рабочий Adrenalin):
+
+```bat
+rem 1) распаковать установщик 7-Zip'ом
+7zr.exe x hip-sdk-5.7.1.exe -ohip-sdk-extract "Packages\Apps\ROCmSDKPackages\SDKCore\ROCm_SDK_Core.msi" ^
+  "Packages\Apps\ROCmSDKPackages\LibrariesDevelopment\ROCm_Libs_Dev.msi" ^
+  "Packages\Apps\ROCmSDKPackages\LibrariesRuntime\ROCm_Libs_RT.msi" ^
+  "Packages\Apps\ROCmSDKPackages\RTCDevelopment\ROCm_RTC_Dev.msi" ^
+  "Packages\Apps\ROCmSDKPackages\RTCRuntime\ROCm_RTC_RT.msi"
+
+rem 2) поставить только их (никакого Packages\Drivers\Display)
+msiexec /i SDKCore\ROCm_SDK_Core.msi /qn /norestart
+msiexec /i LibrariesDevelopment\ROCm_Libs_Dev.msi /qn /norestart
+...
+```
+
+Проверка, что схема жива (≈3.5 минуты):
+
+```bash
+python tools/toolchain/hipcc/hipcc.py --offload-arch=gfx803 --genco \
+  source/cycles-in-blender-5.3.0/kernel/device/hip/kernel.cpp -o build/tmp/k.hsaco
+tools/exp-gfx803/host_hip_module.exe build/tmp/k.hsaco kernel_gpu_integrator_intersect_closest
+# → hipModuleLoadData -> hipSuccess, hipModuleGetFunction -> hipSuccess
+```
+
+Переменные, которые ставит `work/env.bat`:
+
+| Переменная | Значение | Зачем |
+|---|---|---|
+| `HIP_ROOT_DIR` | `C:\Program Files\AMD\ROCm\5.7` | CMake ищет HIP |
+| `HIP_ROCCLR_HOME` | `...\tools\toolchain\hipcc` | hipew ищет `bin\hipcc` |
+| `CYCLES_HIP_ADAPTIVE_COMPILE` | `1` | JIT вместо предкомпилированного fatbin |
+| `CYCLESRX_GFX8` | `1` | снимает гейт «cc >= 10» в патченном Cycles |

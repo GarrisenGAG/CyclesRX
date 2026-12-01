@@ -1,0 +1,45 @@
+/* Минимальный <limits> для device-компиляции через clang 17 без полного libc++.
+ * Используется заголовками HIP (amd_math_functions.h: std::numeric_limits<T>::max()).
+ * Только то, что реально нужно: целые (8/16/32/64) и float/double.
+ */
+#pragma once
+
+namespace std {
+
+template<typename T> struct numeric_limits;
+
+#define __CYCLESRX_LIMITS_I(T, MN, MX)             \
+  template<> struct numeric_limits<T> {            \
+    static constexpr T min() noexcept { return MN; } \
+    static constexpr T max() noexcept { return MX; } \
+    static constexpr T lowest() noexcept { return MN; } \
+    static constexpr bool is_signed = (MN < 0);    \
+    static constexpr bool is_integer = true;       \
+    static constexpr int digits = (int)(sizeof(T) * 8); \
+  }
+
+__CYCLESRX_LIMITS_I(signed char, -128, 127);
+__CYCLESRX_LIMITS_I(unsigned char, 0, 255);
+__CYCLESRX_LIMITS_I(short, -32768, 32767);
+__CYCLESRX_LIMITS_I(unsigned short, 0, 65535);
+__CYCLESRX_LIMITS_I(int, -2147483647 - 1, 2147483647);
+__CYCLESRX_LIMITS_I(unsigned int, 0, 4294967295U);
+__CYCLESRX_LIMITS_I(long long, -9223372036854775807LL - 1, 9223372036854775807LL);
+__CYCLESRX_LIMITS_I(unsigned long long, 0, 18446744073709551615ULL);
+#undef __CYCLESRX_LIMITS_I
+
+#define __CYCLESRX_LIMITS_F(T, LOWEST, MAXV, DIG)     \
+  template<> struct numeric_limits<T> {               \
+    static constexpr T min() noexcept { return LOWEST; } \
+    static constexpr T max() noexcept { return MAXV; }   \
+    static constexpr T lowest() noexcept { return LOWEST; } \
+    static constexpr bool is_signed = true;           \
+    static constexpr bool is_integer = false;         \
+    static constexpr int digits = DIG;                \
+  }
+
+__CYCLESRX_LIMITS_F(float, -3.402823466e+38f, 3.402823466e+38f, 24);
+__CYCLESRX_LIMITS_F(double, -1.7976931348623158e+308, 1.7976931348623158e+308, 53);
+#undef __CYCLESRX_LIMITS_F
+
+}  // namespace std

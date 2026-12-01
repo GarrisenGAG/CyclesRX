@@ -96,9 +96,15 @@ int main(int argc, char **argv)
     }
 
     hipFunction_t fn = NULL;
-    rc = pFunc(&fn, mod, "k");
-    printf("hipModuleGetFunction(\"k\") -> %s\n", err_name(rc));
+    const char *fn_name = (argc > 2) ? argv[2] : "k";
+    rc = pFunc(&fn, mod, fn_name);
+    printf("hipModuleGetFunction(\"%s\") -> %s\n", fn_name, err_name(rc));
     if (rc != HIP_SUCCESS) return 3;
+
+    if (strcmp(fn_name, "k") != 0) {
+        printf("VERDICT: модуль загружен, функция найдена (запуск не выполняем)\n");
+        return 0;
+    }
 
     float *d = NULL;
     rc = pMalloc((void **)&d, sizeof(float));

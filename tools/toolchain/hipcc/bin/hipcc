@@ -1,0 +1,8 @@
+#!/usr/bin/env perl
+# Заглушка «hipcc» для hipew (Cycles ищет $HIP_ROCCLR_HOME/bin/hipcc и запускает
+# его через `perl`). Просто пробрасывает аргументы в hipcc.py.
+use strict;
+use warnings;
+use FindBin;
+my $py = "$FindBin::Bin/hipcc.py";
+exec("python", $py, @ARGV) or die "hipcc-gfx803: не удалось запустить python: $!\n";

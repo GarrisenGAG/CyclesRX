@@ -100,3 +100,37 @@ Cycles 5.3 (как есть)
    было 5 лет назад»), дальше — тюнинг.
 3. Патч к апстриму Cycles — маленький и поддерживаемый (гейт + arch + сборка).
 4. Воспроизводимая сборка: один скрипт ставит тулчейн, собирает Cycles и гоняет смоук-тест.
+
+## 5. Результаты P1 (1 декабря 2026, вторая половина дня)
+
+Тулчейн собран и **проверен на реальном ядре Cycles**, без переписывания ядер:
+
+| Шаг | Результат |
+|---|---|
+| HIP SDK 5.7.1 для Windows (только ROCm-компоненты, без драйвера) | установлен, `clang 17.0.0` (AMD-сборка), device-libs в `amdgcn/bitcode` |
+| Компиляция `kernel/device/hip/kernel.cpp` под gfx803 | **OK**, 5.3 МБ код-объект, 3 мин 17 с |
+| Загрузка модуля драйверным HIP 5.7 | **OK** (`hipModuleLoadData`) |
+| Поиск точки входа `kernel_gpu_integrator_intersect_closest` | **OK** (`hipModuleGetFunction`) |
+
+### Два подводных камня и их решения
+
+1. **MSVC STL 14.52 несовместим с clang 17.**
+   `yvals_core.h` требует «Clang 22 or newer» (`error STL1000`), а HIP SDK 5.7
+   собран под clang 17. Решение: подложить заголовки STL от **VS 17.8**
+   (`microsoft/STL`, тег `vs-2022-17.8`) через `-isystem`. Работает без правки
+   системного Visual Studio.
+2. **`hipcc --genco` в сборке AMD отсутствует** (это патч ROCm, которого нет в
+   Windows-сборке clang). Решение: своя обёртка `tools/toolchain/hipcc/hipcc.py`,
+   которая превращает вызов `hipcc ... --genco src -o out` в
+   `clang++ -x hip --rocm-path=... --cuda-device-only -O2 -isystem <oldstl> -c src -o out`.
+   Полученный clang-bundle драйверный рантайм принимает напрямую.
+
+Обёртка подключается к Cycles через `HIP_ROCCLR_HOME` (hipew ищет
+`$HIP_ROCCLR_HOME/bin/hipcc` и запускает его через perl) — системные файлы не трогаем.
+
+### Что это значит
+
+- Патч к апстриму — **одна функция** `hipSupportsDevice()` (см.
+  `patches/cycles-gfx803/0001-hip-allow-gfx8.patch`), под env-флагом.
+- Ядра Cycles на gfx803 собираются без единой правки исходников.
+- Остаётся собрать Cycles с этим тулчейном и отрендерить сцену (P2).

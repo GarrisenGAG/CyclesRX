@@ -28,3 +28,22 @@
 
 - Поставить HIP SDK 5.7.1 (или собрать device-libs под gfx803) → P1.
 - Параллельно собрать Cycles standalone в CPU-конфигурации.
+
+## 2026-12-01 — сессия 2: рабочая среда (P1 закрыт)
+
+Сделано:
+
+1. `work/cycles` — git-клон тега `v5.3.0` для патчинга.
+2. Зависимости: `git submodule update ... lib/windows_x64` (git-lfs, ~2 ГБ, качается).
+3. Собран тулчейн gfx803:
+   - HIP SDK 5.7.1 (скачан 1.26 ГБ, распакован 7-Zip'ом, поставлены только MSI
+     ROCm-компонентов: SDK Core, Libs Dev/RT, RTC Dev/RT — **без драйвера**,
+     чтобы не ломать рабочий Adrenalin 31.0.21925.1001);
+   - MSVC STL от VS 17.8 (`microsoft/STL` тег `vs-2022-17.8`) — обход `error STL1000`;
+   - device-libs из `rocm-device-libs` 5.7.1 (deb распакован питоном, `ar` нет).
+4. Написана `tools/toolchain/hipcc/` — обёртка hipcc для Cycles (JIT).
+5. **Полное ядро Cycles собрано под gfx803** (5.3 МБ, 3м17с) и **загружено драйвером**
+   (`hipModuleLoadData` + `hipModuleGetFunction("kernel_gpu_integrator_intersect_closest")`).
+6. Патч `patches/cycles-gfx803/0001-hip-allow-gfx8.patch` — гейт `hipSupportsDevice`.
+
+Открыто: дождаться `lib/windows_x64` и собрать Cycles с `WITH_CYCLES_DEVICE_HIP=ON`.

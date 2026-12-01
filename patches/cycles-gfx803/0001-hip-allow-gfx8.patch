@@ -1,0 +1,30 @@
+diff --git a/src/device/hip/util.h b/src/device/hip/util.h
+index 71ce09a..c4747e0 100644
+--- a/src/device/hip/util.h
++++ b/src/device/hip/util.h
+@@ -7,6 +7,7 @@
+ #ifdef WITH_HIP
+ 
+ #  include <cstring>
++#  include <cstdlib>
+ #  include <string>
+ 
+ #  ifdef WITH_HIP_DYNLOAD
+@@ -61,6 +62,17 @@ static std::string hipDeviceArch(const int hipDevId)
+ 
+ static inline bool hipSupportsDevice(const int hipDevId)
+ {
++  /* CyclesRX: драйверный HIP-рантайм на Windows исполняет код-объекты gfx803
++   * (Polaris), но апстрим разрешает только RDNA1 (cc >= 10). Под флагом
++   * окружения CYCLESRX_GFX8=1 разрешаем GCN4 по имени архитектуры — так надёжнее,
++   * чем по compute capability (в HIP 5.7 нужные атрибуты могут быть не реализованы). */
++  if (getenv("CYCLESRX_GFX8") != nullptr) {
++    const std::string arch = hipDeviceArch(hipDevId);
++    if (arch == "gfx801" || arch == "gfx802" || arch == "gfx803") {
++      return true;
++    }
++  }
++
+   int major, minor;
+   hipDeviceGetAttribute(&major, hipDeviceAttributeComputeCapabilityMajor, hipDevId);
+   hipDeviceGetAttribute(&minor, hipDeviceAttributeComputeCapabilityMinor, hipDevId);
