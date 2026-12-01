@@ -163,7 +163,14 @@ CPU       Intel Xeon CPU E5-2650 v2 @ 2.60GHz
 |---|---|
 | `scene_cube_surface.xml`, 64×64, 1 spp | ✅ рендер завершён |
 | `scene_monkey.xml` с плоским фоном, 160×120, 4 spp | ✅ рендер завершён, PNG записан |
-| `scene_monkey.xml` со `sky_texture` (hosek_wilkie) | ❌ падение 0xC0000005 на ядре `SHADE_BACKGROUND` (kernel=8) |
+| `scene_cube_surface.xml` + `sky_texture` (hosek_wilkie), 160×100, 2 spp | ✅ рендер завершён, PNG записан |
+| `scene_cube_surface.xml` + `sky_texture` (preetham) | ❌ падение 0xC0000005 на `SHADE_BACKGROUND` (kernel=8) |
+| `scene_monkey.xml` со `sky_texture` (hosek_wilkie) | ❌ падение 0xC0000005 на `SHADE_BACKGROUND` (kernel=8), стабильно |
+
+Итог: **базовый GPU-рендер работает** (геометрия, BVH, diffuse/glossy/glass, noise/checker,
+плоский и процедурный фон). Падения — на сочетании «процедурное небо + сложный шейдерный граф»,
+то есть похоже на мисскомпиляцию gfx803 в ветке sky/BSDF (или нехватку регистров/скретча).
+Это единственный известный блокер; всё остальное готово к отладке и тестам.
 
 Трассировка запусков (`CYCLESRX_TRACE_LAUNCH=1`, патч `0004`) показывает
 последовательность `0 → 2 → 19 → 8` и падение ровно на `8`.
