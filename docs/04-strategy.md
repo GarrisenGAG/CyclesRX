@@ -134,3 +134,47 @@ Cycles 5.3 (как есть)
   `patches/cycles-gfx803/0001-hip-allow-gfx8.patch`), под env-флагом.
 - Ядра Cycles на gfx803 собираются без единой правки исходников.
 - Остаётся собрать Cycles с этим тулчейном и отрендерить сцену (P2).
+
+## 6. Ещё два гейта на пути к рендеру (найдены при сборке)
+
+1. **Имя рантайма.** Cycles 5.3 собран под HIP 6 и через hipew грузит
+   `amdhip64_6.dll`. Драйвер этой машины даёт `amdhip64.dll` (HIP 5.7).
+   Подменить DLL нельзя — hipew проверяет версию и падает.
+   Решение: опция сборки `CYCLESRX_HIP_SDK_5` (патч
+   `patches/cycles-gfx803/0002-cmake-hip-sdk-5-option.patch`), она определяет
+   `WITH_HIP_SDK_5` и включает слой `hipew5.h`.
+2. **Проверка версии драйвера.** `hipSupportsDriver()` требует на Windows
+   `>= 60241512` (Adrenalin 24.9.1), у нас 50731541. В режиме `CYCLESRX_GFX8=1`
+   проверка пропускается (патч `0003-hip-skip-driver-version-check.patch`).
+
+После этих двух правок `cycles --list-devices` показывает:
+```
+HIP       AMD Radeon RX 580 2048SP
+CPU       Intel Xeon CPU E5-2650 v2 @ 2.60GHz
+```
+
+## 7. Первый рендер на RX 580 (2026-12-01, вечер)
+
+`build/hip/bin/cycles.exe` собран с `CYCLESRX_HIP_SDK_5=ON`, `CYCLESRX_GFX8=1`,
+`CYCLES_HIP_ADAPTIVE_COMPILE=1`. Ядро собралось через нашу обёртку hipcc
+(3м17с, кэш в `build/hip/bin/cache/kernels/`), загрузилось, рендер пошёл.
+
+| Сцена | Результат |
+|---|---|
+| `scene_cube_surface.xml`, 64×64, 1 spp | ✅ рендер завершён |
+| `scene_monkey.xml` с плоским фоном, 160×120, 4 spp | ✅ рендер завершён, PNG записан |
+| `scene_monkey.xml` со `sky_texture` (hosek_wilkie) | ❌ падение 0xC0000005 на ядре `SHADE_BACKGROUND` (kernel=8) |
+
+Трассировка запусков (`CYCLESRX_TRACE_LAUNCH=1`, патч `0004`) показывает
+последовательность `0 → 2 → 19 → 8` и падение ровно на `8`.
+
+Что уже исключено как причина:
+- устройство и загрузка модуля — работают (78 ядер загружены);
+- математика device-libs — проверена отдельным тестом (`sinf/expf/powf` → 2.378147, верно);
+- оптимизация — падение воспроизводится и на `-O1`, и с `-amdgpu-early-inline-all`;
+- прочие фичи сцены (стекло, noise texture, glossy, checker) — рендерятся, если
+  заменить небо на плоский фон.
+
+Вывод: баг локализован в пути `SHADE_BACKGROUND` для процедурного неба
+(Hosek-Wilkie). Дальше: свести сцену к минимальному `<sky_texture>` в
+`scene_cube_surface.xml` и смотреть, какая ветка кода роняет gfx803.

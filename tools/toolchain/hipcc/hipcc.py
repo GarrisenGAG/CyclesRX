@@ -39,6 +39,8 @@ def main(argv):
         return 1
 
     cmd = [clang, "-x", "hip", "--rocm-path=" + SDK, "--cuda-device-only", "-O2",
+           "-mllvm", "-amdgpu-early-inline-all=true",
+           "-mllvm", "-amdgpu-function-calls=false",
            "-isystem", OLD_STL, "-c"]
     cmd += args
     sys.stderr.write("hipcc-gfx803: %s\n" % " ".join(cmd[:8]))

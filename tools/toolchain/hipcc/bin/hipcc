@@ -1,8 +1,18 @@
 #!/usr/bin/env perl
 # Заглушка «hipcc» для hipew (Cycles ищет $HIP_ROCCLR_HOME/bin/hipcc и запускает
-# его через `perl`). Просто пробрасывает аргументы в hipcc.py.
+# его через `perl`). Пробрасывает аргументы в ../hipcc.py.
+#
+# Важно: путь к скрипту может прийти в MSYS-виде (/c/Users/...). Нормализуем его
+# в C:/Users/..., иначе python получит несуществующий C:\c\Users\...
 use strict;
 use warnings;
 use FindBin;
-my $py = "$FindBin::Bin/hipcc.py";
+
+my $bin = $FindBin::Bin;
+$bin =~ s{^/c/}{C:/}i;          # MSYS -> Windows
+$bin =~ s{^/([a-zA-Z])/}{uc($1).":/"}e;
+
+my $py = "$bin/../hipcc.py";
+$py =~ s{/bin/\.\./}{/};
+
 exec("python", $py, @ARGV) or die "hipcc-gfx803: не удалось запустить python: $!\n";

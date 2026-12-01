@@ -47,3 +47,14 @@
 6. Патч `patches/cycles-gfx803/0001-hip-allow-gfx8.patch` — гейт `hipSupportsDevice`.
 
 Открыто: дождаться `lib/windows_x64` и собрать Cycles с `WITH_CYCLES_DEVICE_HIP=ON`.
+
+## 2026-12-01 — сессия 2 (продолжение): первый GPU-рендер
+
+- Добавлены патчи `0002` (опция `CYCLESRX_HIP_SDK_5`), `0003` (пропуск проверки
+  версии драйвера в режиме gfx803), `0004` (трассировка запусков ядер).
+- Добавлен `CYCLES_KERNEL_PATH=<work/cycles/src>` — иначе JIT не находит исходники.
+- Обёртка hipcc: добавлены `-amdgpu-early-inline-all`/`-amdgpu-function-calls=false`
+  (как в штатном hipcc), STL от VS 17.8, `--cuda-device-only`.
+- Рендер пошёл: куб — ок, обезьяна с плоским фоном — ок (4 spp).
+- Найден баг: `sky_texture` (hosek_wilkie) роняет процесс на ядре `SHADE_BACKGROUND`.
+  Всё остальное (стекло, noise, glossy, BVH, split-ядра) работает.

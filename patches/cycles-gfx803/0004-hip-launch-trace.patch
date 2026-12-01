@@ -1,0 +1,23 @@
+diff --git a/src/device/hip/queue.cpp b/src/device/hip/queue.cpp
+index a097017..3dff0a9 100644
+--- a/src/device/hip/queue.cpp
++++ b/src/device/hip/queue.cpp
+@@ -106,6 +106,18 @@ bool HIPDeviceQueue::enqueue(DeviceKernel kernel,
+       break;
+   }
+ 
++  /* CyclesRX debug: трассировка запусков ядер (CYCLESRX_TRACE_LAUNCH=1). */
++  if (getenv("CYCLESRX_TRACE_LAUNCH") != nullptr) {
++    fprintf(stderr,
++            "[launch] kernel=%d blocks=%d threads=%d shared=%d work=%d\n",
++            (int)kernel,
++            num_blocks,
++            num_threads_per_block,
++            shared_mem_bytes,
++            (int)work_size);
++    fflush(stderr);
++  }
++
+   /* Launch kernel. */
+   assert_success(hipModuleLaunchKernel(hip_kernel.function,
+                                        num_blocks,
