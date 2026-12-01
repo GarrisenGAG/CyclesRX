@@ -1,0 +1,3 @@
+date,config,scene,res,spp,time_s,vram_mb,driver,runtime,notes
+2026-12-01,opencl-microbench,fma-loop-1M-float4-x64,1048576,64,0.512,16,31.0.21925.1001,amd-opencl-3584,1048.7 GFLOP/s fp32
+2026-12-01,opencl-compile,trivial-kernel,-,0,0.051,0,31.0.21925.1001,amd-opencl-3584,build ok

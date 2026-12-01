@@ -1,0 +1,37 @@
+# скачанные архивы и распакованные деревья
+source/upstream/*.tar.*
+source/upstream/*.xz
+reference/upstream/*.tar.*
+source/cycles-standalone-5.3.0/
+source/cycles-in-blender-5.3.0/
+reference/cycles-in-blender-2.93.18/
+
+# тулчейн и его загрузки
+tools/toolchain/*.exe
+tools/toolchain/*.zip
+tools/toolchain/*.tar.xz
+tools/toolchain/cmake-*/
+tools/toolchain/ninja/
+tools/toolchain/llvm17/
+tools/third_party/
+
+# артефакты сборки пробников/экспериментов
+tools/probe/*.exe
+tools/probe/*.obj
+tools/probe/*.lib
+tools/probe/*.exp
+tools/probe/exports_raw.txt
+tools/probe/exports_names.txt
+tools/probe/OpenCL.def
+tools/exp-gfx803/*.exe
+tools/exp-gfx803/*.obj
+
+# сборка
+build/
+out/
+*.pdb
+*.ilk
+
+# мусор
+.DS_Store
+Thumbs.db
