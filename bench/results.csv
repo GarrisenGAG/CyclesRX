@@ -1,3 +1,13 @@
 date,config,scene,res,spp,time_s,vram_mb,driver,runtime,notes
 2026-12-01,opencl-microbench,fma-loop-1M-float4-x64,1048576,64,0.512,16,31.0.21925.1001,amd-opencl-3584,1048.7 GFLOP/s fp32
 2026-12-01,opencl-compile,trivial-kernel,-,0,0.051,0,31.0.21925.1001,amd-opencl-3584,build ok
+2026-12-04,cycles-hip,scene_monkey_flat,800x500,256,7.5,,31.0.21925.1001,amdhip64-5.7,GPU wall incl. 3 attempts (2 driver crashes)
+2026-12-04,cycles-cpu,scene_monkey_flat,800x500,256,26.5,,31.0.21925.1001,msvc-cpu,8 threads
+2026-12-04,cycles-hip,scene_monkey_flat,1280x720,256,9.9,,31.0.21925.1001,amdhip64-5.7,GPU wall incl. 2 attempts
+2026-12-04,cycles-cpu,scene_monkey_flat,1280x720,256,48.8,,31.0.21925.1001,msvc-cpu,8 threads
+2026-12-04,cycles-hip,scene_cube_sky_hosek_wilkie,800x500,256,5.5,,31.0.21925.1001,amdhip64-5.7,GPU wall incl. 2 attempts
+2026-12-04,cycles-cpu,scene_cube_sky_hosek_wilkie,800x500,256,8.6,,31.0.21925.1001,msvc-cpu,8 threads
+2026-12-04,cycles-hip,scene_cube_volume,800x500,64,8.4,,31.0.21925.1001,amdhip64-5.7,GPU wall incl. 2 attempts
+2026-12-04,cycles-cpu,scene_cube_volume,800x500,64,11.0,,31.0.21925.1001,msvc-cpu,8 threads
+2026-12-04,cycles-hip,scene_monkey_flat,16x16,1,4.7,,31.0.21925.1001,amdhip64-5.7,GPU fixed startup bound
+2026-12-04,cycles-cpu,scene_monkey_flat,16x16,1,3.4,,31.0.21925.1001,msvc-cpu,8 threads
