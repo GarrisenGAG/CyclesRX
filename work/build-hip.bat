@@ -4,7 +4,7 @@ call "%~dp0env.bat" || exit /b 1
 
 set "BUILD=%CYCLES_BUILD_ROOT%\hip"
 if not exist "%CYCLESRX_HIP_SDK%\bin\clang++.exe" (
-  echo [build-hip] HIP SDK не найден (CYCLESRX_HIP_SDK)
+  echo [build-hip] HIP SDK не найден: %CYCLESRX_HIP_SDK%
   echo            поставь HIP SDK / собери тулчейн, см. docs/06-build-windows.md
   exit /b 1
 )

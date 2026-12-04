@@ -4,10 +4,10 @@
 RX 470 / 480 / 570 / 580 / 590 (архитектура **gfx803**), которые AMD выпилила из
 ROCm ещё в версии 4.5, а из LLVM — в 18-й.
 
-**Статус: среда собрана.** Тулчейн gfx803 работает: полное ядро Cycles 5.3 компилируется
-под Polaris и загружается драйверным HIP-рантаймом (`hipModuleLoadData` → OK), см.
-`docs/04-strategy.md`, раздел 5. Идёт сборка Cycles с `WITH_CYCLES_DEVICE_HIP=ON`
-(фаза P2).
+**Статус: работает.** Тулчейн gfx803 собран, Cycles 5.3 рендерит через HIP-бекенд,
+результат совпадает с CPU (≤1/255 в единичных пикселях). Полный отчёт — `IMPLEMENTED.md`.
+Ограничение: драйверный HIP 5.7 на gfx803 падает ~в половине запусков процесса, поэтому
+рендер запускается через `work/render-retry.bat` (повторы в отдельных процессах).
 
 ## Отчёт о реализации
 
@@ -22,7 +22,8 @@ ROCm ещё в версии 4.5, а из LLVM — в 18-й.
 | Переменные окружения | `work/env.bat` |
 | Сборка CPU / HIP | `work/build-cpu.bat`, `work/build-hip.bat` |
 | Смоук-тест рендера | `work/test-hip.bat` |
-| Патч гейта gfx803 | `patches/cycles-gfx803/0001-hip-allow-gfx8.patch` |
+| **Рендер с повторами (обходит падения драйвера)** | `work/render-retry.bat` |
+| Патчи Cycles под gfx803 (4 шт.) | `patches/cycles-gfx803/` |
 | Пробники и эксперименты | `tools/probe/`, `tools/exp-gfx803/` |
 
 ## Главный вывод разведки
@@ -73,6 +74,17 @@ CyclesRx/
 ## Быстрый старт
 
 ```bash
+# 1. Сборка HIP-версии Cycles (≈15–20 мин)
+work/build-hip.bat
+
+# 2. Рендер на GPU (с повторами — драйвер gfx803 падает ~в половине запусков)
+work/render-retry.bat work/cycles/examples/scene_cube_sky_hosek_wilkie.xml 32 800 500 build/tmp/sky.png
+
+# 3. Рендер на CPU (эталон корректности)
+work/build-cpu.bat
+build/cpu/bin/cycles.exe --device CPU --samples 32 --width 800 --height 500 \
+  --output build/tmp/sky_cpu.png work/cycles/examples/scene_cube_sky_hosek_wilkie.xml
+
 # разведка рантаймов
 tools/probe/probe_opencl.exe          # текстом: платформа, устройство, расширения
 tools/probe/probe_opencl.exe --bench  # + микробенчмарк
@@ -107,4 +119,6 @@ tools/exp-gfx803/host_hip_module.exe tools/exp-gfx803/hello.hsaco
 ## Дисклеймер
 
 Это инженерный эксперимент на своём железе. Драйверный HIP-путь для gfx803 официально
-не поддерживается AMD — стабильность не гарантирована, возможны падения рендера и TDR.
+не поддерживается AMD: рантайм `amdhip64.dll` 5.7 недетерминированно падает
+(гонка в completion-пути) примерно в половине запусков, поэтому в проекте используется
+рендер с повторами. Драйвер и его файлы не модифицируются.
