@@ -11,3 +11,8 @@ date,config,scene,res,spp,time_s,vram_mb,driver,runtime,notes
 2026-12-04,cycles-cpu,scene_cube_volume,800x500,64,11.0,,31.0.21925.1001,msvc-cpu,8 threads
 2026-12-04,cycles-hip,scene_monkey_flat,16x16,1,4.7,,31.0.21925.1001,amdhip64-5.7,GPU fixed startup bound
 2026-12-04,cycles-cpu,scene_monkey_flat,16x16,1,3.4,,31.0.21925.1001,msvc-cpu,8 threads
+2026-12-04,cycles-hip-final,scene_monkey_flat,1280x720,256,10.7,,31.0.21925.1001,amdhip64-5.7,sync copies+poll+default stream; 1 attempt
+2026-12-04,cycles-hip-final,scene_monkey_flat,800x500,256,8.0,,31.0.21925.1001,amdhip64-5.7,1 attempt (2 crashed before)
+2026-12-04,cycles-hip-final,scene_cube_sky_hosek_wilkie,800x500,256,5.9,,31.0.21925.1001,amdhip64-5.7,1 attempt (2 crashed before)
+2026-12-04,cycles-hip-final,scene_cube_volume,800x500,64,8.7,,31.0.21925.1001,amdhip64-5.7,1 attempt; ~50% success rate
+2026-12-04,cycles-hip-final,matrix9,160x100,8,0,,31.0.21925.1001,amdhip64-5.7,9/9 scenes rendered (retries up to 4 attempts)
