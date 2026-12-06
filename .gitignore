@@ -50,3 +50,11 @@ tools/third_party/llvm-src/
 tools/third_party/msvc-stl-1438/
 tools/third_party/hip-src/
 tools/third_party/clr-src/
+
+# сборка шима CyclesRX (сам amdhip64_6.dll коммитим — он нужен установщику)
+tools/cyclesrx/hip_shim/obj/
+tools/cyclesrx/hip_shim/*.lib
+tools/cyclesrx/hip_shim/*.exp
+tools/cyclesrx/hip_shim/*.obj
+tools/cyclesrx/hip_shim/*.pdb
+

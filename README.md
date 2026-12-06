@@ -9,6 +9,29 @@ ROCm ещё в версии 4.5, а из LLVM — в 18-й.
 Ограничение: драйверный HIP 5.7 на gfx803 падает ~в половине запусков процесса, поэтому
 рендер запускается через `work/render-retry.bat` (повторы в отдельных процессах).
 
+**Cycles в обычном Blender 5.3 — тоже работает**: `dist\CyclesRX\Install-CyclesRX.cmd`
+находит установленный Blender, добавляет шим HIP 6 → драйверный HIP 5.7 и ядро
+`kernel_gfx803.fatbin.zst`, проверяет пробным рендером и умеет полностью
+откатиться. `blender.exe` не модифицируется. Подробности —
+[docs/09-blender-integration.md](docs/09-blender-integration.md).
+
+## Быстрый старт: Blender
+
+```bat
+rem собрать комплект (один раз; нужны MSVC и toolchain из этого репозитория)
+python tools\cyclesrx\package.py --kernel build\tmp\kernel_gfx803.fatbin.zst
+
+rem установить в найденный Blender и проверить рендером
+dist\CyclesRX\Install-CyclesRX.cmd
+
+rem откат
+dist\CyclesRX\Install-CyclesRX.cmd -Revert
+```
+
+После установки: `Preferences → System → Cycles Render Devices → HIP`, устройство
+`AMD Radeon RX 580 …` появляется в списке; в Render Properties — `Device = GPU Compute`.
+Фоновые рендеры лучше запускать через `Render-Retry.cmd` (обход падений драйвера).
+
 ## Отчёт о реализации
 
 Что именно сделано, с цифрами и списком известных проблем — **[IMPLEMENTED.md](IMPLEMENTED.md)**.

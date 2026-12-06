@@ -1,0 +1,78 @@
+# tools/cyclesrx — интеграция Cycles на gfx803 в готовый Blender
+
+Комплект, который делает так, чтобы Cycles в **установленном** Blender рендерил на
+старых Radeon (Polaris: RX 470/480/570/580/590, gfx803). `blender.exe` не
+модифицируется: добавляются шим `amdhip64_6.dll` и предкомпилированное ядро
+`kernel_gfx803.fatbin.zst`.
+
+Подробности и результаты проверок — `docs/09-blender-integration.md`.
+
+## Что где
+
+| Файл | Назначение |
+|---|---|
+| `Install-CyclesRX.cmd` / `cyclesrx.ps1` | установщик: находит Blender, ставит 2 файла, делает пробный рендер, умеет `-Revert` |
+| `selftest.py` | самотест: HIP-устройство, рендер, денойз, компоузер, PNG |
+| `verify_features.py` | сцена-комбайн на 12 функций + сравнение с CPU-эталоном |
+| `viewport_check.py` | GUI-проверка вьюпорта (Rendered + скриншот + выход) |
+| `Render-Retry.cmd` / `render_retry.ps1` | фоновый рендер .blend с повторами (принудительно Cycles + GPU, обход гонки драйвера) |
+| `force_gpu.py` | переводит сцену на Cycles + HIP-устройство (используется `Render-Retry.cmd`) |
+| `test_stability.sh` | статистика падений драйвера: N запусков подряд |
+| `verify_features_gpu.sh` | прогон сцены-комбайна на GPU с повторами |
+| `build_kernel.py` | сборка ядра gfx803 из `...\cycles\source` установленного Blender |
+| `package.py` | сборка `dist\CyclesRX` (установщик + артефакты) |
+| `hip_shim/` | исходники шима: `gen_shim.py`, `shim.c`, `props5_tu.c`, `props6_tu.c`, `build_shim.bat` |
+
+## Быстрый цикл разработки
+
+```bash
+# 1. Перегенерировать таблицы из заголовков hipew и собрать шим
+python tools/cyclesrx/hip_shim/gen_shim.py
+cmd //c tools/cyclesrx/hip_shim/build_shim.bat      # нужен MSVC (vcvars64.bat)
+
+# 2. Пересобрать ядро под gfx803 из исходников установленного Blender (~5 мин)
+python tools/cyclesrx/build_kernel.py --blender "C:/Program Files (x86)/Steam/steamapps/common/Blender" \
+       --out build/tmp/kernel_gfx803.fatbin.zst
+
+# 3. Проверить на установленном Blender
+bash tools/cyclesrx/test_stability.sh 8
+bash tools/cyclesrx/verify_features_gpu.sh 6
+
+# 4. Собрать дистрибутив
+python tools/cyclesrx/package.py --kernel build/tmp/kernel_gfx803.fatbin.zst
+```
+
+Проверка ядра «в изоляции» (без Blender): `tools/exp-gfx803/host_hip_module.exe`
+или ctypes-проба, которая грузит `amdhip64_6.dll` и вызывает
+`hipGetDevicePropertiesR0600` / `hipModuleLoadData`.
+
+## Переменные окружения шима
+
+| Переменная | По умолчанию | Что делает |
+|---|---|---|
+| `CYCLESRX_HIP_COMPAT` | 1 | синхронные копии, `hipStreamDefault`, поллинг вместо `hipStreamSynchronize` |
+| `CYCLESRX_HIP_LOG` | 1 | журнал в `%TEMP%\cyclesrx-hip.log`; 0 — тихо, 2 — каждый запуск ядра |
+| `CYCLESRX_HIP_SERIALIZE` | 0 | мьютекс вокруг запусков ядер |
+| `CYCLESRX_HIP_SINGLE_STREAM` | 0 | все очереди на одном stream |
+| `CYCLESRX_HIP_NO_HOSTMAP` | 0 | не сообщать `canMapHostMemory` |
+| `CYCLESRX_HIP_CC_SPOOF` | 1 | отдавать compute capability 10.0 для gfx80x |
+| `CYCLESRX_HIP_WARMUP` | 0 | прогрев рантайма (malloc/memset/sync) в `hipInit` |
+| `CYCLESRX_HIP_NO_LMEM_RESIZE` | 0 | убрать флаг `hipDeviceLmemResizeToMax` из контекста |
+
+Настройки процесса — только через окружение: шим не читает файлов.
+
+## Грабли (проверено на практике)
+
+- **Ядро должно быть собрано из `source/` того Blender, в который ставится.** Другая
+  минорная версия = другой ABI `KernelGlobals`; ядро либо не загрузится, либо даст
+  мусор.
+- **Не собирать ядро без `-amdgpu-early-inline-all`** — драйвер загрузит модуль, но
+  выдаст чёрный кадр (это делает обёртка `tools/toolchain/hipcc`).
+- **`hipMemoryType` и `HIP_MEMCPY3D` в HIP 5 и HIP 6 разные** — без перекладки в
+  шиме падают image-текстуры (`Invalid value in hipDrvMemcpy2DUnaligned`).
+- **`.ps1` для PowerShell 5.1 сохранять с BOM (UTF-8)**, иначе кириллица ломает
+  парсер; `.cmd` держать ASCII-only.
+- **Линковщик из тулчейна не принимает forwarders в `.def`** — форвардеры
+  генерируются на C (`gen/shim_forward.c`).
+- **Драйвер gfx803 падает ~50 % запусков** — это не регрессия: см. `docs/09` §4.6.
+  Для фона использовать `Render-Retry.cmd`, для замеров — серии с повторами.
