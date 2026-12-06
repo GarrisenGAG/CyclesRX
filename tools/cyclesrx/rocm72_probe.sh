@@ -39,14 +39,15 @@ for f in sorted(os.listdir(outdir)):
     print("   %-28s %d" % (f, os.path.getsize(os.path.join(outdir, f))))
 PY
 
-DLL="$OUTDIR/amdhip64_6.dll"
-if [ ! -f "$DLL" ]; then
-  DLL="$OUTDIR/amdhip64.dll"
-fi
-if [ ! -f "$DLL" ]; then
+DLL=""
+for cand in amdhip64_7.dll amdhip64_6.dll amdhip64.dll; do
+  if [ -f "$OUTDIR/$cand" ]; then DLL="$OUTDIR/$cand"; break; fi
+done
+if [ -z "$DLL" ]; then
   echo "в пакете нет amdhip64*.dll"
   exit 2
 fi
+echo "использую рантайм: $DLL"
 
 echo
 echo "=== 1. грузится ли рантайм и видит ли устройство (3 запуска репродьюсера) ==="

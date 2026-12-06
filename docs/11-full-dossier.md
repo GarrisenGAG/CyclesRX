@@ -61,11 +61,16 @@ supported by this driver at all (`hipErrorInvalidValue` for 20/24/32/280 bytes;
 an earlier "12/12" reading was a false positive because the launch return code
 was not checked). Metadata parsed from the code object: all 78 Cycles kernels
 carry COV5 hidden args, `kernarg_segment_size` 264..400; a minimal 3-arg kernel
-built with the same clang has kernarg 20 and **no** hidden args — and it does not
-crash (8/8). Working hypothesis: HIP 5.7's teardown of kernels with COV5 hidden
-args walks its Memory-object arrays with a wrong count/stride. Next experiments:
-kernel rebuild with `-mcode-object-version=4`, then an app-local newer runtime
-via `CYCLESRX_HIP_RUNTIME`.
+built with the same clang has kernarg 20 and **no** hidden args and never crashes
+(8/8) — while the *same* 5-line kernel, forced to call `__ockl_get_local_size()`
+(which makes clang emit the same 15 hidden args, kernarg 280), crashes 7/8. The
+trigger is therefore the presence of COV5 hidden args in the code object, not
+Cycles, not module size, not the argument types. Alternate runtimes are a dead
+end: `amdhip64_7.dll` from rocm_sdk_core 7.2 crashes inside `DllMain`, and the
+2023 build of `amdhip64.dll` bundled in the HIP SDK 5.7.1 installer crashes during
+init — only the runtime shipped with the installed KMD works, and Polaris cannot
+get a newer driver. Remaining options: a COV4 code object (needs a patched `hip.bc`
+module flag) or an AMD bug report, for which an 8 KB reproducer now exists.
 
 ---
 
@@ -670,54 +675,59 @@ VEH: AV ЗАПИСЬ addr=0x1E400000008 rip=amdhip64.dll+0x3A8D72
 | CPU-эмуляция `prefix_sum` в шиме | эмуляция выполняется (128 значений), но падение переезжает на первый `hipStreamSynchronize` — доказывает, что портятся и остальные запуски |
 | VEH-пропуск «мусорного» `release()` | первый AV удаётся пропустить, но следующий AV — **execute** (`ExceptionInformation[0] = 8`) по адресу внутри `amdhip64+0x12292D0`, то есть испорчена уже vtable/указатель на функцию |
 
-### 13.5 Мини-ядро: где проходит граница
+### 13.5 Мини-ядро: где проходит граница (гипотеза подтверждена)
 
-Собраны два мини-ядра тем же компилятором и тулчейном
-(`tools/cyclesrx/repro/mini_prefix.cpp`): та же форма аргументов
-`(int*, int*, int)`, но без зависимостей Cycles.
+Собраны мини-ядра тем же компилятором и тулчейном
+(`tools/cyclesrx/repro/mini_prefix.cpp`): форма аргументов `(int*, int*, int)`,
+но без зависимостей Cycles — 8 КБ кода.
 
 | Вариант | kernarg | hidden-аргументы | Запуск |
 |---|---|---|---|
-| мини-ядро | **20 Б** | нет | **8/8 OK** |
-| реальный `kernel_gpu_prefix_sum` | **280 Б** | 10 (`hidden_block_count_*`, `hidden_group_size_*`, `hidden_remainder_*`, `hidden_global_offset_*`, `hidden_grid_dims`, `hidden_private_base`, `hidden_shared_base`) | **0/8** |
+| мини-ядро, без `__ockl` | **20 Б** | нет | **8/8 OK** |
+| мини-ядро, с `__ockl_get_local_size(0)` в неисполняемой ветке | **280 Б** | те же 15, что у Cycles | **0/8 (7 падений + 1 ошибка)** |
+| реальное `kernel_gpu_prefix_sum` | **280 Б** | 15 | 0/8 |
 
-`tools/cyclesrx/gen_kernargs.py` подтверждает: метаданные всех 78 ядер содержат
-hidden-аргументы, `kernarg_segment_size` от 264 до 400 Б (распределение:
-272 ×7, 280 ×15, 288 ×17, 392 ×14, 400 ×14, …), а у мини-ядра — 20 Б и ни одного
-hidden-аргумента.
+Это ключевой результат: **дело не в Cycles и не в размере модуля** — восьмикилобайтное
+ядро с hidden-аргументами падает точно так же, а без них работает всегда. Значит
+триггер — метаданные код-объекта: наличие hidden-аргументов COV5
+(`kernarg_segment_size` 280 вместо 20).
 
-**Рабочая гипотеза (не доказана):** HIP 5.7 на gfx803 неверно обрабатывает
-teardown ядер, у которых в метаданных есть hidden-аргументы COV5: счётчик
-объектов памяти получается больше, чем заполнено, и `release()` уходит по мусору.
-Косвенное подтверждение: чем «проще» метаданные, тем меньше риск; ядро без
-указателей (`integrator_reset`) не падает вовсе.
+`tools/cyclesrx/gen_kernargs.py` подтверждает: у всех 78 ядер Cycles есть
+hidden-аргументы, `kernarg_segment_size` от 264 до 400 Б (272 ×7, 280 ×15,
+288 ×17, 392 ×14, 400 ×14, …).
 
-### 13.6 Следующие шаги (по цене и вероятности)
+Практическое следствие: обойти это на уровне отдельного ядра нельзя — hidden-аргументы
+есть у **всех** ядер Cycles (они появляются из-за использования `blockDim`/`get_local_size`,
+которые нужны всему ядру рендера). Остаются только варианты «другой драйвер»,
+«другой рантайм» (закрыто, см. 12.7) или «другой формат код-объекта» (COV4).
 
-1. ~~Пересобрать ядро с `-mcode-object-version=4`~~ — **заблокировано**:
-   `clang++ -mcode-object-version=4` упирается в конфликт module flags
-   (`amdgpu_code_object_version`) с `C:\Program Files\AMD\ROCm\5.7\amdgcn\bitcode\hip.bc`,
-   который в SDK собран как COV5. Собрать COV4 можно только без `hip.bc`
-   (`-nogpulib`), а тогда нет OCML-функций. Вариант «пропатчить флаг в hip.bc»
-   не пробовали.
-2. **Другой рантайм (H5)** — главный оставшийся путь. Найден источник, не
-   требующий установки: `rocm_sdk_core-7.2.0.dev0-py3-none-win_amd64.whl`
-   (607 МБ, `https://repo.radeon.com/rocm/windows/rocm-rel-7.2/`), это обычный
-   ZIP. Внутри — HIP-рантайм 7.2, в том числе `amdhip64_6.dll` (именно так, с
-   суффиксом 6, — то есть имя совпадает с тем, что грузит Blender). Проверять
-   надо в таком порядке: (а) `hipInit`/`hipGetDeviceCount` через репродьюсер с
-   `--dll=<путь>`; (б) загрузится ли наш gfx803 ELF; (в) частота падений на 12–24
-   запусках; (г) если всё хорошо — `CYCLESRX_HIP_RUNTIME=<путь>` в шиме и полный
-   рендер. Важно: отказ компилятора собирать gfx803 не означает, что загрузчик
-   откажется грузить уже собранный код.
-3. **Убрать hidden-аргументы из нашего ядра** — если получится заставить clang не
-   генерировать их (например, отказавшись от `__ockl_*`/`get_local_size` в
-   пользу встроенных `%blockDim`), гипотеза 13.5 проверится напрямую. Для этого
-   надо найти, что именно тянет hidden-аргументы в ядро Cycles. Попытка заставить
-   мини-ядро использовать `__ockl_get_local_size` не удалась: вызов
-   оптимизировался, метаданные остались без hidden-аргументов.
-4. **Пропатчить `hip.bc`** (снять/подменить module flag) и всё-таки собрать COV4 —
-   это даст ответ, лежит ли проблема в COV5-пути драйвера.
+### 13.6 Другой рантайм: закрыто
+
+| Что пробовали | Результат |
+|---|---|
+| `amdhip64_7.dll` из `rocm_sdk_core` 7.2 (607 МБ, `repo.radeon.com`) | AV **внутри DllMain** при `LoadLibraryA` (`amdhip64_7.dll+0x4C7FE1`, чтение 0x8660), до `hipInit` — рантайму 7.x нужен драйвер 7.x |
+| `amdhip64.dll` из установщика HIP SDK 5.7.1 (`Packages/Drivers/Display/WT6A_INF/AMDOCL/`, 21,7 МБ, сборка от 2023-12-22 — другая, не та, что в системе) | AV в инициализации (`amdhip64.dll+0x44ACD7`, чтение 0x10) |
+
+Вывод: с установленным KMD работает только его собственная сборка рантайма
+(`10.0.3584.0`), а переход на более новый драйвер для Polaris недоступен (legacy).
+Ветка H5 закрыта.
+
+### 13.7 Следующие шаги (по цене и вероятности)
+
+1. **COV4-код-объект.** `clang++ -mcode-object-version=4` упирается в конфликт
+   module flags с `amdgcn\bitcode\hip.bc` (он COV5). Обход: скопировать каталог
+   `bitcode` в temp, поправить в `hip.bc` флаг `amdgpu_code_object_version` через
+   `llvm-dis` → правка → `llvm-as` (оба есть в SDK), и собрать ядро с
+   `-mcode-object-version=4`, подсунув этот каталог. Это единственный оставшийся
+   способ проверить, что дело именно в COV5-пути драйвера.
+2. **Отчёт в AMD.** Теперь есть минимальный репродьюсер на 8 КБ и 5 строк исходника
+   (`tools/cyclesrx/repro/mini_prefix.cpp` + `mini_hidden.hsaco`) — это готовый
+   bug report: «HIP 5.7, gfx803, Windows 11: `hipModuleLaunchKernel` падает в
+   `amdhip64+0x3A8D72` при `release()` для ядра, у которого в метаданных есть
+   hidden-аргументы COV5; без hidden-аргументов — не падает».
+3. **Практика сейчас** — `Render-Retry.cmd`: повтор процесса выводит рендер
+   (проверено, 1–4 попытки), интерактив требует перезапуска Blender после падения.
+4. ~~Перебрать env-флаги, `extra`, прогревы, stream/sync~~ — закрыто, эффекта нет.
 
 ---
 
