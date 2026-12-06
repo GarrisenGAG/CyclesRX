@@ -58,6 +58,10 @@ python tools/cyclesrx/package.py --kernel build/tmp/kernel_gfx803.fatbin.zst
 | `CYCLESRX_HIP_CC_SPOOF` | 1 | отдавать compute capability 10.0 для gfx80x |
 | `CYCLESRX_HIP_WARMUP` | 0 | прогрев рантайма (malloc/memset/sync) в `hipInit` |
 | `CYCLESRX_HIP_NO_LMEM_RESIZE` | 0 | убрать флаг `hipDeviceLmemResizeToMax` из контекста |
+| `CYCLESRX_HIP_LAUNCH_API` | normal | `ext` → `hipExtModuleLaunchKernel`, `hcc` → `hipHccModuleLaunchKernel` (обход багованной ветки, см. docs/10) |
+| `CYCLESRX_HIP_SYNC_LAUNCH` | 0 | синхронизация после каждого запуска ядра (диагностика lifetime аргументов) |
+| `CYCLESRX_HIP_WARM_KERNELS` | 0 | трогать метаданные каждой функции (`hipFuncGetAttribute` + occupancy) сразу после `hipModuleGetFunction` |
+| `CYCLESRX_HIP_RUNTIME` | — | путь к другому `amdhip64.dll` (тестирование иного рантайма без правки системы) |
 
 Настройки процесса — только через окружение: шим не читает файлов.
 

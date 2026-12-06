@@ -81,6 +81,10 @@ static int g_single_stream;
 static int g_no_hostmap;
 static int g_warmup;
 static int g_no_lmem_resize;
+static int g_sync_launch;
+static int g_warm_kernels;
+static int g_launch_api; /* 0 = hipModuleLaunchKernel, 1 = hipExtModuleLaunchKernel, 2 = hipHccModuleLaunchKernel */
+static char g_runtime_path[MAX_PATH];
 static hipStream_t g_shared_stream;
 
 /* ------------------------------------------------------------------ */
@@ -180,13 +184,36 @@ static BOOL CALLBACK rx_init_once(PINIT_ONCE once, PVOID param, PVOID *ctx)
   g_no_hostmap = rx_env_int("CYCLESRX_HIP_NO_HOSTMAP", 0);
   g_warmup = rx_env_int("CYCLESRX_HIP_WARMUP", 0);
   g_no_lmem_resize = rx_env_int("CYCLESRX_HIP_NO_LMEM_RESIZE", 0);
+  g_sync_launch = rx_env_int("CYCLESRX_HIP_SYNC_LAUNCH", 0);
+  g_warm_kernels = rx_env_int("CYCLESRX_HIP_WARM_KERNELS", 0);
+  {
+    char api[32];
+    DWORD n = GetEnvironmentVariableA("CYCLESRX_HIP_LAUNCH_API", api, sizeof(api));
+    g_launch_api = 0;
+    if (n > 0 && n < sizeof(api)) {
+      if (_stricmp(api, "ext") == 0) {
+        g_launch_api = 1;
+      }
+      else if (_stricmp(api, "hcc") == 0) {
+        g_launch_api = 2;
+      }
+    }
+  }
+  g_runtime_path[0] = 0;
+  GetEnvironmentVariableA("CYCLESRX_HIP_RUNTIME", g_runtime_path, sizeof(g_runtime_path));
 
   if (g_serialize) {
     InitializeCriticalSection(&g_serial_cs);
     g_serial_cs_ready = 1;
   }
 
-  g_api.dll = LoadLibraryA("amdhip64.dll");
+  if (g_runtime_path[0]) {
+    g_api.dll = LoadLibraryA(g_runtime_path);
+    rx_log(1, "рантайм задан через CYCLESRX_HIP_RUNTIME: %s -> 0x%p", g_runtime_path, (void *)g_api.dll);
+  }
+  if (!g_api.dll) {
+    g_api.dll = LoadLibraryA("amdhip64.dll");
+  }
   if (!g_api.dll) {
     char path[MAX_PATH];
     UINT n = GetSystemDirectoryA(path, sizeof(path));
@@ -950,6 +977,57 @@ RX_EXPORT int hipMemsetD32Async(hipDeviceptr_t dst, unsigned int v, size_t n, hi
   return g_api.memset_d32_async ? g_api.memset_d32_async(dst, v, n, s) : RXE_INVALID;
 }
 
+/* --- Выбор API запуска ядра ------------------------------------------- *
+ * У драйвера есть три точки входа: hipModuleLaunchKernel (внутри уходит в
+ * hipModuleLaunchKernelExt), а также легаси hipExtModuleLaunchKernel и
+ * hipHccModuleLaunchKernel. Если «ext»-путь содержит баг на gfx803, легаси
+ * может идти другой веткой кода. Переключение: CYCLESRX_HIP_LAUNCH_API=hcc|ext. */
+typedef int (*rx_fn_ext_launch)(hipFunction_t, unsigned int, unsigned int, unsigned int,
+                                unsigned int, unsigned int, unsigned int, size_t, hipStream_t,
+                                void **, void **, void *, void *, unsigned int);
+typedef int (*rx_fn_hcc_launch)(hipFunction_t, unsigned int, unsigned int, unsigned int,
+                                unsigned int, unsigned int, unsigned int, size_t, hipStream_t,
+                                void **, void **, void *, void *);
+
+static rx_fn_ext_launch g_fn_ext_launch;
+static rx_fn_hcc_launch g_fn_hcc_launch;
+static int g_launch_api_logged;
+
+static int rx_launch_impl(hipFunction_t f, unsigned int gx, unsigned int gy, unsigned int gz,
+                          unsigned int bx, unsigned int by, unsigned int bz, unsigned int shared,
+                          hipStream_t s, void **params, void **extra)
+{
+  if (!g_launch_api_logged) {
+    g_launch_api_logged = 1;
+    rx_log(1, "путь запуска ядра: %s",
+           g_launch_api == 1 ? "hipExtModuleLaunchKernel"
+                             : (g_launch_api == 2 ? "hipHccModuleLaunchKernel" : "hipModuleLaunchKernel"));
+  }
+  if (g_launch_api == 1) {
+    if (!g_fn_ext_launch) {
+      g_fn_ext_launch = (rx_fn_ext_launch)rx_sym("hipExtModuleLaunchKernel");
+    }
+    if (g_fn_ext_launch) {
+      return g_fn_ext_launch(
+          f, gx, gy, gz, bx, by, bz, (size_t)shared, s, params, extra, NULL, NULL, 0u);
+    }
+    rx_missing("hipExtModuleLaunchKernel");
+  }
+  else if (g_launch_api == 2) {
+    if (!g_fn_hcc_launch) {
+      g_fn_hcc_launch = (rx_fn_hcc_launch)rx_sym("hipHccModuleLaunchKernel");
+    }
+    if (g_fn_hcc_launch) {
+      return g_fn_hcc_launch(f, gx, gy, gz, bx, by, bz, (size_t)shared, s, params, extra, NULL, NULL);
+    }
+    rx_missing("hipHccModuleLaunchKernel");
+  }
+  if (!g_api.launch) {
+    return RXE_INVALID;
+  }
+  return g_api.launch(f, gx, gy, gz, bx, by, bz, shared, s, params, extra);
+}
+
 RX_EXPORT int hipModuleLaunchKernel(hipFunction_t f, unsigned int gx, unsigned int gy, unsigned int gz,
                           unsigned int bx, unsigned int by, unsigned int bz, unsigned int shared,
                           hipStream_t s, void **params, void **extra)
@@ -963,9 +1041,15 @@ RX_EXPORT int hipModuleLaunchKernel(hipFunction_t f, unsigned int gx, unsigned i
   if (g_serialize && g_serial_cs_ready) {
     EnterCriticalSection(&g_serial_cs);
   }
-  const int r = g_api.launch(f, gx, gy, gz, bx, by, bz, shared, s, params, extra);
+  const int r = rx_launch_impl(f, gx, gy, gz, bx, by, bz, shared, s, params, extra);
   if (g_serialize && g_serial_cs_ready) {
     LeaveCriticalSection(&g_serial_cs);
+  }
+  if (g_sync_launch) {
+    /* Диагностический режим: дождаться выполнения ядра, пока стек enqueue() с
+     * значениями аргументов ещё жив. Если драйвер читает kernelParams
+     * асинхронно, это убирает источник мусорных указателей. */
+    hipStreamSynchronize(s);
   }
   if (r != RXE_OK) {
     rx_log(0, "hipModuleLaunchKernel(%s) -> %d (grid=%u block=%u shared=%u)",
@@ -987,6 +1071,23 @@ RX_EXPORT int hipModuleGetFunction(hipFunction_t *hfunc, hipModule_t hmod, const
   if (r == RXE_OK && hfunc) {
     rx_fn_register(*hfunc, name);
     rx_log(2, "функция ядра: %s -> 0x%p", name, (void *)*hfunc);
+    if (g_warm_kernels) {
+      /* Гипотеза H3: ленивая инициализация per-function состояния драйвера.
+       * Трогаем метаданные функции сразу, не запуская её. */
+      typedef int (*fn_attr)(int *, int, hipFunction_t);
+      typedef int (*fn_occ)(int *, int *, hipFunction_t, size_t, int);
+      fn_attr fa = (fn_attr)rx_sym("hipFuncGetAttribute");
+      fn_occ fo = (fn_occ)rx_sym("hipModuleOccupancyMaxPotentialBlockSize");
+      int v = 0;
+      if (fa) {
+        fa(&v, 0 /* hipFuncAttributeMaxThreadsPerBlock */, *hfunc);
+      }
+      if (fo) {
+        int min_grid = 0;
+        int block = 0;
+        fo(&min_grid, &block, *hfunc, 0, 0);
+      }
+    }
   }
   return r;
 }
