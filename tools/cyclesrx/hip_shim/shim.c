@@ -84,6 +84,176 @@ static int g_no_lmem_resize;
 static int g_sync_launch;
 static int g_warm_kernels;
 static int g_warm_prefix;
+static int g_emu_prefix;
+
+static FARPROC rx_sym(const char *name);
+static void rx_log(int level, const char *fmt, ...);
+
+/* ------------------------------------------------------------ VEH-логгер
+ * Ловит AV внутри драйвера, пишет регистры и стек, развёрнутый по .pdata
+ * (RtlVirtualUnwind), в тот же журнал. Нужен, чтобы узнать, откуда драйвер
+ * взял испорченный указатель. Включается CYCLESRX_HIP_VEH=1.
+ */
+static void rx_veh_modoff(DWORD64 addr, char *out, size_t n)
+{
+  HMODULE hm = NULL;
+  char path[MAX_PATH] = {0};
+  if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
+                             GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                         (LPCSTR)(ULONG_PTR)addr, &hm) &&
+      hm) {
+    GetModuleFileNameA(hm, path, sizeof(path));
+    const char *leaf = strrchr(path, '\\');
+    leaf = leaf ? leaf + 1 : path;
+    _snprintf_s(out, n, _TRUNCATE, "%s+0x%llX", leaf,
+                (unsigned long long)(addr - (DWORD64)(ULONG_PTR)hm));
+  }
+  else {
+    _snprintf_s(out, n, _TRUNCATE, "?+0x%llX", (unsigned long long)addr);
+  }
+}
+
+static LONG CALLBACK rx_veh(PEXCEPTION_POINTERS ep)
+{
+  static LONG entered = 0;
+  if (ep->ExceptionRecord->ExceptionCode != EXCEPTION_ACCESS_VIOLATION || entered) {
+    return EXCEPTION_CONTINUE_SEARCH;
+  }
+  entered = 1;
+
+  char path[MAX_PATH];
+  DWORD n = GetEnvironmentVariableA("TEMP", path, sizeof(path));
+  if (n == 0 || n >= sizeof(path)) {
+    return EXCEPTION_CONTINUE_SEARCH;
+  }
+  strncat(path, "\\cyclesrx-veh.log", sizeof(path) - strlen(path) - 1);
+  FILE *f = fopen(path, "a");
+  if (!f) {
+    return EXCEPTION_CONTINUE_SEARCH;
+  }
+
+  CONTEXT *c = ep->ContextRecord;
+  char b[300];
+  rx_veh_modoff((DWORD64)c->Rip, b, sizeof(b));
+  fprintf(f, "VEH: AV %s addr=0x%llX rip=%s\n",
+          ep->ExceptionRecord->ExceptionInformation[0] ? "ЗАПИСЬ" : "чтение",
+          (unsigned long long)ep->ExceptionRecord->ExceptionInformation[1], b);
+  fprintf(f, "  rax=%016llX rbx=%016llX rcx=%016llX rdx=%016llX\n",
+          (unsigned long long)c->Rax, (unsigned long long)c->Rbx,
+          (unsigned long long)c->Rcx, (unsigned long long)c->Rdx);
+  fprintf(f, "  rsi=%016llX rdi=%016llX r8=%016llX r9=%016llX r12=%016llX r13=%016llX\n",
+          (unsigned long long)c->Rsi, (unsigned long long)c->Rdi,
+          (unsigned long long)c->R8, (unsigned long long)c->R9,
+          (unsigned long long)c->R12, (unsigned long long)c->R13);
+  fprintf(f, "  rsp=%016llX rbp=%016llX\n", (unsigned long long)c->Rsp,
+          (unsigned long long)c->Rbp);
+
+  __try {
+    DWORD64 ret = *(DWORD64 *)(ULONG_PTR)c->Rsp;
+    rx_veh_modoff(ret, b, sizeof(b));
+    fprintf(f, "  return@[rsp] = %s\n", b);
+  }
+  __except (EXCEPTION_EXECUTE_HANDLER) {
+    fprintf(f, "  (стек недоступен)\n");
+  }
+
+  CONTEXT cc = *c;
+  for (int i = 0; i < 16; i++) {
+    DWORD64 base = 0;
+    PRUNTIME_FUNCTION rf = RtlLookupFunctionEntry((DWORD64)cc.Rip, &base, NULL);
+    if (!rf) {
+      DWORD64 ret = 0;
+      __try {
+        ret = *(DWORD64 *)(ULONG_PTR)cc.Rsp;
+      }
+      __except (EXCEPTION_EXECUTE_HANDLER) {
+        ret = 0;
+      }
+      if (!ret) break;
+      cc.Rip = ret;
+      cc.Rsp += 8;
+    }
+    else {
+      PVOID handler = NULL;
+      DWORD64 establisher = 0;
+      RtlVirtualUnwind(UNW_FLAG_NHANDLER, base, (DWORD64)cc.Rip, rf, &cc, &handler,
+                       &establisher, NULL);
+    }
+    if (!cc.Rip) break;
+    rx_veh_modoff((DWORD64)cc.Rip, b, sizeof(b));
+    fprintf(f, "  #%02d %s\n", i + 1, b);
+  }
+  fclose(f);
+  return EXCEPTION_CONTINUE_SEARCH;
+}
+
+/* ------------------------------------------------- эмуляция kernel_gpu_prefix_sum
+ * Причина: запуск именно этого ядра через `kernelParams` валит драйвер HIP 5.7
+ * (AV в amdhip64+0x3a8d72 — `release()` по указателю, у которого обнулён младший
+ * dword). Через `extra` его запускать нельзя: `kernarg_segment_size` = 280 Б
+ * включает hidden-аргументы (block_count, group_size, remainder, global_offset,
+ * grid_dims, private_base, shared_base), которые драйвер заполняет сам, а при
+ * `extra` их пришлось бы собирать вручную — при размере 20/24/32 драйвер
+ * возвращает hipErrorInvalidValue (проверено).
+ *
+ * Само ядро (src/kernel/device/gpu/parallel_prefix_sum.h) считает эксклюзивную
+ * префиксную сумму counter[0..n) в prefix_sum[] и обнуляет counter[] — при любом
+ * размере блока результат один и тот же, поэтому считаем на CPU.
+ * n = sort_buckets (десятки-сотни int), цена — две синхронные копии.
+ */
+static int rx_emu_prefix_sum(hipStream_t s, void **params)
+{
+  typedef int (*fn_sync)(hipStream_t);
+  typedef int (*fn_memcpy)(void *, const void *, size_t, int);
+  typedef int (*fn_memset)(void *, int, size_t);
+
+  if (!params || !params[0] || !params[1] || !params[2]) {
+    return RXE_INVALID;
+  }
+  const hipDeviceptr_t d_counter = *(const hipDeviceptr_t *)params[0];
+  const hipDeviceptr_t d_sums = *(const hipDeviceptr_t *)params[1];
+  const int n = *(const int *)params[2];
+  if (n <= 0) {
+    return RXE_OK; /* ядро не записало бы ничего */
+  }
+  if (n > (1 << 20)) {
+    return RXE_NOTSUP; /* страховка: это не sort_buckets */
+  }
+
+  fn_sync fs = (fn_sync)rx_sym("hipStreamSynchronize");
+  fn_memcpy fmc = (fn_memcpy)rx_sym("hipMemcpy");
+  fn_memset fms = (fn_memset)rx_sym("hipMemset");
+  if (!fs || !fmc || !fms) {
+    return RXE_NOTSUP;
+  }
+
+  fs(s);
+  rx_log(2, "эмуляция: синхронизация до копий ок");
+  int *cnt = (int *)malloc((size_t)n * sizeof(int));
+  int *sum = (int *)malloc((size_t)n * sizeof(int));
+  if (!cnt || !sum) {
+    free(cnt);
+    free(sum);
+    return RXE_INVALID;
+  }
+  /* hipMemcpyKind: 1 = HostToDevice, 2 = DeviceToHost (HIP 5) */
+  int r = fmc(cnt, (const void *)(uintptr_t)d_counter, (size_t)n * sizeof(int), 2);
+  if (r == RXE_OK) {
+    int off = 0;
+    for (int i = 0; i < n; i++) {
+      sum[i] = off;
+      off += cnt[i];
+    }
+    r = fmc((void *)(uintptr_t)d_sums, sum, (size_t)n * sizeof(int), 1);
+  }
+  if (r == RXE_OK) {
+    r = fms((void *)(uintptr_t)d_counter, 0, (size_t)n * sizeof(int));
+  }
+  free(cnt);
+  free(sum);
+  fs(s);
+  return r;
+}
 static int g_launch_api; /* 0 = hipModuleLaunchKernel, 1 = hipExtModuleLaunchKernel, 2 = hipHccModuleLaunchKernel */
 static char g_runtime_path[MAX_PATH];
 static hipStream_t g_shared_stream;
@@ -188,6 +358,11 @@ static BOOL CALLBACK rx_init_once(PINIT_ONCE once, PVOID param, PVOID *ctx)
   g_sync_launch = rx_env_int("CYCLESRX_HIP_SYNC_LAUNCH", 0);
   g_warm_kernels = rx_env_int("CYCLESRX_HIP_WARM_KERNELS", 0);
   g_warm_prefix = rx_env_int("CYCLESRX_HIP_WARM_PREFIX", 0);
+  g_emu_prefix = rx_env_int("CYCLESRX_HIP_EMU_PREFIX", 0);
+  if (rx_env_int("CYCLESRX_HIP_VEH", 0)) {
+    AddVectoredExceptionHandler(1, rx_veh);
+    rx_log(0, "VEH-логгер установлен");
+  }
   {
     char api[32];
     DWORD n = GetEnvironmentVariableA("CYCLESRX_HIP_LAUNCH_API", api, sizeof(api));
@@ -1040,11 +1215,27 @@ RX_EXPORT int hipModuleLaunchKernel(hipFunction_t f, unsigned int gx, unsigned i
   }
   rx_log(2, "launch %s f=0x%p grid=(%u,%u,%u) block=(%u,%u,%u) shared=%u stream=0x%p",
          rx_fn_lookup((void *)f), (void *)f, gx, gy, gz, bx, by, bz, shared, (void *)s);
-  if (g_serialize && g_serial_cs_ready) {
+  const int locked = (g_serialize && g_serial_cs_ready) ? 1 : 0;
+  if (locked) {
     EnterCriticalSection(&g_serial_cs);
   }
-  const int r = rx_launch_impl(f, gx, gy, gz, bx, by, bz, shared, s, params, extra);
-  if (g_serialize && g_serial_cs_ready) {
+  int r;
+  const char *nm = rx_fn_lookup((void *)f);
+  if (g_emu_prefix && nm && strcmp(nm, "kernel_gpu_prefix_sum") == 0 && params && !extra) {
+    /* Точная эмуляция на CPU: ядро не запускаем, драйвер не трогаем. */
+    const int er = rx_emu_prefix_sum(s, params);
+    if (er == RXE_OK) {
+      rx_log(2, "launch %s -> эмуляция на CPU (%d значений)", nm,
+             params[2] ? *(const int *)params[2] : 0);
+      if (locked) {
+        LeaveCriticalSection(&g_serial_cs);
+      }
+      return RXE_OK;
+    }
+    rx_log(0, "эмуляция %s не удалась (%d), запускаем на GPU", nm, er);
+  }
+  r = rx_launch_impl(f, gx, gy, gz, bx, by, bz, shared, s, params, extra);
+  if (locked) {
     LeaveCriticalSection(&g_serial_cs);
   }
   if (g_sync_launch) {

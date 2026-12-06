@@ -9,8 +9,9 @@
 (последовательность запусков, дизассемблер, адреса записи); §7 — все проведённые
 эксперименты с числами и что ими исключено; §8 — прочие грабли (тулчейн, Blender,
 установщик); §9 — что осталось проверить; §10 — ограничения; §11 — вопросы,
-на которые нужен ответ; §12 — карта файлов. Если времени мало — читать §5, §6.3,
-§6.4 и §11.
+на которые нужен ответ; **§12 — второй раунд: минимальный репродьюсер, VEH-дамп,
+сравнение с мини-ядром и точная локализация (читать в первую очередь)**; §13 —
+карта файлов. Если времени мало — читать §12, §6.4 и §11.
 
 ---
 
@@ -45,15 +46,26 @@ from an unrelated earlier session). The same offset was observed in a standalone
 Cycles build with the *native* HIP 5 API (no shim), so this is not caused by the
 shim's struct translation.
 
-Open ideas with highest expected value: (a) explain why launching
-`kernel_gpu_prefix_sum` (20-byte kernarg, single 1024-thread block, mostly idle
-work) trips a refcount/UAF inside the *host* launch path — priming it at module
-load merely moves the crash earlier (measured), so the trigger is that launch
-itself; (b) swap in an `amdhip64.dll` from a newer Adrenalin/HIP SDK and test
-whether gfx803 code objects still load and whether the crash disappears (the shim
-already supports `CYCLESRX_HIP_RUNTIME=<path>`); (c) capture minidumps and resolve
-the stack to exports to identify the freed object. Questions for the reviewer are
-in §11.
+Round 2 (see §12) turned this into a precise instrument: a 60-line C reproducer
+(`tools/cyclesrx/repro/`, 1.5 s per process) loads the same gfx803 code object and
+launches one kernel. Results: `hipModuleLoadData`, `hipModuleGetFunction` and
+`hipStreamSynchronize` are **always** fine (12/12), only the **launch** fails
+(1/12). Every kernel that takes `global_buffer` (device pointer) arguments fails
+8/8 — `shade_surface`, `init_from_camera`, `intersect_closest`,
+`queued_paths_array`, `shade_background` — while `integrator_reset`, whose only
+argument is `by_value`, survives 8/8. A VEH dump (RtlVirtualUnwind) shows the
+driver's argument-teardown loop at `amdhip64+0x3BED70` calling
+`release()` (`+0x3A8D72`) on an array entry equal to the real object pointer
+`0x1E4E50A3100` **with its low dword zeroed** (`0x1E400000000`). `extra` is not
+supported by this driver at all (`hipErrorInvalidValue` for 20/24/32/280 bytes;
+an earlier "12/12" reading was a false positive because the launch return code
+was not checked). Metadata parsed from the code object: all 78 Cycles kernels
+carry COV5 hidden args, `kernarg_segment_size` 264..400; a minimal 3-arg kernel
+built with the same clang has kernarg 20 and **no** hidden args — and it does not
+crash (8/8). Working hypothesis: HIP 5.7's teardown of kernels with COV5 hidden
+args walks its Memory-object arrays with a wrong count/stride. Next experiments:
+kernel rebuild with `-mcode-object-version=4`, then an app-local newer runtime
+via `CYCLESRX_HIP_RUNTIME`.
 
 ---
 
@@ -281,32 +293,37 @@ Thread  : 00004164
 падений получается **ровно `+0x3a8d72`** (ImageBase DLL `0x180000000` → VA
 `0x1803a8d72`). Разброса нет.
 
-### 6.3 Дизассемблер в точке падения
+### 6.3 Дизассемблер в точке падения (поправка: это `release()`, а не `retain()`)
 
-`llvm-objdump -d --start-address=0x1803a8d40 --stop-address=0x1803a8dc0 amdhip64.dll`:
+`llvm-objdump -d --start-address=0x1803a8d60 --stop-address=0x1803a8db8 amdhip64.dll`:
 
 ```asm
-1803a8d8f:  callq *(%r8)             ; непрямой вызов (vtable/std::function)
-1803a8d92:  movq 0x30(%rsp), %rbx
-1803a8d97:  movl %edi, %eax
-1803a8d99:  addq $0x20, %rsp
-1803a8d9d:  popq %rdi
+1803a8d6a:  movq   %rcx, %rbx
+1803a8d6d:  movl   $0xffffffff, %edi        ; -1
+1803a8d72:  lock
+1803a8d73:  xaddl  %edi, 0x8(%rcx)          ; <-- ЗАПИСЬ ЗДЕСЬ: refcount += (-1)
+1803a8d77:  subl   $0x1, %edi               ; было 1 → стало 0 ?
+1803a8d7a:  jne    0x1803a8d92              ;   нет — выходим
+1803a8d7c:  movq   (%rcx), %rdx             ;   да — берём vptr
+1803a8d7f:  callq  *0x8(%rdx)               ;   и вызываем деструктор (vtable+8)
+1803a8d92:  movq   0x30(%rsp), %rbx
+1803a8d97:  movl   %edi, %eax
+1803a8d99:  addq   $0x20, %rsp
+1803a8d9d:  popq   %rdi
 1803a8d9e:  retq
-1803a8d9f:  int3
-1803a8da0:  movl $0x1, %eax
-1803a8da5:  lock
-1803a8da6:  xaddl %eax, 0x8(%rcx)    ; <-- атомарный ++refcount по [rcx+8]
-1803a8daa:  incl %eax
-1803a8dac:  retq
-1803a8dad:  int3
-1803a8db0:  xchgl %edx, (%rcx)
-1803a8db2:  retq
 ```
 
-Читается однозначно: это helper «увеличить счётчик ссылок» для объекта
-`shared_ptr`-типа (счётчик в `+8`, инкремент с возвратом нового значения).
-Отчёт об исключении даёт адрес **записи** `0x1D700000008` — то есть `rcx` был
-`0x1D700000000`, и произошла запись в `[rcx+8]`.
+Читается однозначно: это **`release()`** — уменьшение счётчика ссылок на объекте
+и, если счётчик дошёл до нуля, вызов виртуального деструктора. `retain()` — это
+соседняя функция по `+0x3a8da0` (`movl $0x1` / `lock xaddl` / `incl`), и она тут
+не участвует.
+
+Отсюда важное следствие для диагноза: **испорчен не объект, а сам указатель на
+него** — `rcx = 0x<hi32>00000000`, и запись `[rcx+8]` уходит в несуществующую
+страницу. То есть кто-то вызывает `release()` (или разрушает объект, владеющий
+им) по указателю, у которого **обнулён младший dword**. Атомарная 8-байтная
+запись такого дать не может — это либо 4-байтовая запись нуля в младшую половину
+слота указателя, либо поле, прочитанное по неверному смещению.
 
 ### 6.4 Адрес записи: всегда «половина указателя»
 
@@ -578,13 +595,130 @@ per-function объекта, который в этот раз освобожд�
 
 ---
 
-## 12. Карта артефактов (где что лежит)
+## 12. Второй раунд: минимальный репродьюсер и точная локализация
+
+Ниже — то, что удалось выяснить после первого досье. Это меняет постановку задачи:
+падение воспроизводится **без Blender и без рендера**, за 1.5 секунды на процесс.
+
+### 13.1 Репродьюсер (инструмент, которого не хватало)
+
+`tools/cyclesrx/repro/repro_prefix.c` (+ `repro_run.py`, `build_repro.bat`):
+`hipInit → hipModuleLoadData(наш gfx803 код-объект) → hipModuleGetFunction →
+hipMalloc ×2 → один hipModuleLaunchKernel → выход`. Серия из 8–12 процессов
+занимает 15–20 секунд, то есть разрешение по частоте в 10–30 раз лучше, чем на
+полных рендерах.
+
+| Стадия (`--stage=`) | Что делает | Результат (n=12) |
+|---|---|---|
+| `load` | только загрузка модуля | 12/12 OK |
+| `get` | + `hipModuleGetFunction` | 12/12 OK |
+| `sync` | + 5 × `hipStreamSynchronize` | 12/12 OK |
+| `launch` | + запуск `kernel_gpu_prefix_sum` | **1/12 OK (92 % падений)** |
+
+То есть загрузка, поиск функции и синхронизация безопасны — ломается **только
+запуск**.
+
+### 13.2 Падает любой запуск с device-указателями (n=8 на ядро)
+
+| Ядро первым запуском | OK |
+|---|---|
+| `kernel_gpu_integrator_shade_surface` | 0/8 |
+| `kernel_gpu_integrator_init_from_camera` | 0/8 |
+| `kernel_gpu_integrator_intersect_closest` | 0/8 |
+| `kernel_gpu_integrator_queued_paths_array` | 0/8 |
+| `kernel_gpu_integrator_shade_background` | 0/8 |
+| **`kernel_gpu_integrator_reset`** | **8/8** |
+
+Разгадка — в метаданных: у `integrator_reset` **нет ни одного `global_buffer`**
+(единственный аргумент — `by_value`), поэтому драйверу нечего искать в таблице
+объектов памяти. У остальных есть device-указатели, и именно их teardown падает.
+
+### 13.3 Что говорит VEH (точный виновник)
+
+Шим умеет ставить vectored exception handler (`CYCLESRX_HIP_VEH=1`): он пишет
+регистры и стек, развёрнутый по `.pdata` через `RtlVirtualUnwind`. Реальный дамп:
+
+```
+VEH: AV ЗАПИСЬ addr=0x1E400000008 rip=amdhip64.dll+0x3A8D72
+  rbx=0x1E400000000   rcx=0x1E400000000      <- испорченный указатель
+  rdx=0x1E4E50A3100   rbp=0x1E4E50A3100      <- НАСТОЯЩИЙ указатель на объект
+  rsi=0x1E4E50FAF80                          <- объект «параметры ядра»
+  #01 amdhip64+0x3BED70   #02 amdhip64+0x3BADA4   #03 amdhip64+0x11CAD8
+```
+
+Дизассемблер `amdhip64+0x3BED20` показывает, что это **освобождение аргументов
+ядра**: три массива указателей с базами `rbp + *(u32*)(rsi+0x34)`,
+`+0x38`, `+0x3c` и счётчиками в `*(u32*)(rax+0x40)`, `+0x44`, `+0x48`; для каждой
+непустой записи вызывается `release()` (тот самый `+0x3A8D60`, где `edi = -1`).
+В массиве лежит `0x1E400000000` = `0x1E4E50A3100` **с обнулённым младшим dword**.
+
+Вывод: драйвер обходит свой массив объектов памяти с неверным счётчиком/шагом и
+вызывает `release()` на записи, которой там быть не должно.
+
+### 13.4 Что проверено и не работает
+
+| Попытка | Результат |
+|---|---|
+| `extra` (упакованный kernarg) 20 / 24 / 32 / 280 байт | **hipErrorInvalidValue во всех случаях** — этот драйвер вообще не принимает `extra` (первый замер «12/12» был ложноположительным: процесс не падал, но запуск не выполнялся; в репродьюсер добавлен `--strict`) |
+| пауза 50 / 200 / 1000 мс перед запуском | 0–1/12 — не гонка со временем |
+| сначала получить все 78 функций | 0/12 |
+| `HIP_LAUNCH_BLOCKING=1` | 0/12 |
+| `HIP_ENABLE_DEFERRED_LOADING=0` | 1/12 |
+| `AMD_DIRECT_DISPATCH=0` | 0/12 |
+| `HIP_FORCE_DEV_KERNARG=1` | 1/12 |
+| прогрев `prefix_sum` при загрузке | падение переезжает в момент загрузки (3/12) |
+| CPU-эмуляция `prefix_sum` в шиме | эмуляция выполняется (128 значений), но падение переезжает на первый `hipStreamSynchronize` — доказывает, что портятся и остальные запуски |
+| VEH-пропуск «мусорного» `release()` | первый AV удаётся пропустить, но следующий AV — **execute** (`ExceptionInformation[0] = 8`) по адресу внутри `amdhip64+0x12292D0`, то есть испорчена уже vtable/указатель на функцию |
+
+### 13.5 Мини-ядро: где проходит граница
+
+Собраны два мини-ядра тем же компилятором и тулчейном
+(`tools/cyclesrx/repro/mini_prefix.cpp`): та же форма аргументов
+`(int*, int*, int)`, но без зависимостей Cycles.
+
+| Вариант | kernarg | hidden-аргументы | Запуск |
+|---|---|---|---|
+| мини-ядро | **20 Б** | нет | **8/8 OK** |
+| реальный `kernel_gpu_prefix_sum` | **280 Б** | 10 (`hidden_block_count_*`, `hidden_group_size_*`, `hidden_remainder_*`, `hidden_global_offset_*`, `hidden_grid_dims`, `hidden_private_base`, `hidden_shared_base`) | **0/8** |
+
+`tools/cyclesrx/gen_kernargs.py` подтверждает: метаданные всех 78 ядер содержат
+hidden-аргументы, `kernarg_segment_size` от 264 до 400 Б (распределение:
+272 ×7, 280 ×15, 288 ×17, 392 ×14, 400 ×14, …), а у мини-ядра — 20 Б и ни одного
+hidden-аргумента.
+
+**Рабочая гипотеза (не доказана):** HIP 5.7 на gfx803 неверно обрабатывает
+teardown ядер, у которых в метаданных есть hidden-аргументы COV5: счётчик
+объектов памяти получается больше, чем заполнено, и `release()` уходит по мусору.
+Косвенное подтверждение: чем «проще» метаданные, тем меньше риск; ядро без
+указателей (`integrator_reset`) не падает вовсе.
+
+### 13.6 Следующие шаги (по цене и вероятности)
+
+1. **Пересобрать ядро с `-mcode-object-version=4`** (COV4: другой набор и
+   раскладка hidden-аргументов, другой путь у драйвера). Сборка ~8 мин,
+   проверка репродьюсером ~20 с. Самый дешёвый оставшийся шанс на исправление.
+2. **Другой рантайм (H5)**: шим умеет `CYCLESRX_HIP_RUNTIME=<путь>` — подменить
+   только `amdhip64.dll`, ничего не устанавливая. Нужен файл из свежего пакета
+   AMD; вопрос, загрузит ли он gfx803-код, открыт (компилятор и загрузчик — разные
+   вещи, отказ компилятора не означает отказа загрузчика).
+3. **Убрать hidden-аргументы из нашего ядра** — если получится заставить clang не
+   генерировать их (например, отказавшись от `__ockl_*`/`get_local_size` в
+   пользу встроенных `%blockDim`), гипотеза 13.5 проверится напрямую. Для этого
+   надо найти, что именно тянет hidden-аргументы в ядро Cycles.
+
+---
+
+## 13. Карта артефактов (где что лежит)
 
 ```
 CyclesRx/
 ├── docs/09-blender-integration.md      архитектура интеграции и результаты
 ├── docs/10-stability-brainstorm.md     брейншторм по стабильности (9 гипотез)
-├── docs/11-full-dossier.md             ЭТОТ документ
+├── docs/11-full-dossier.md             ЭТОТ документ (в §12 — второй раунд)
+├── tools/cyclesrx/repro/                минимальный репродьюсер (1.5 с/процесс):
+│                                        repro_prefix.c, build_repro.bat, mini_prefix.cpp
+├── tools/cyclesrx/repro_run.py          серии запусков репродьюсера + 95% ДИ
+├── tools/cyclesrx/gen_kernargs.py       разбор метаданных код-объекта (kernarg-раскладки)
 ├── tools/cyclesrx/
 │   ├── hip_shim/  gen_shim.py, shim.c, props5_tu.c, props6_tu.c,
 │   │              gen/shim_forward.c, gen/rx_attrs.h, include/hipew*.h,

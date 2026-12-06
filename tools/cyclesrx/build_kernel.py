@@ -47,6 +47,10 @@ def main(argv=None):
     ap.add_argument("--arch", default="gfx803")
     ap.add_argument("--out", help="выходной .fatbin.zst")
     ap.add_argument("--keep-raw", action="store_true", help="не удалять несжатый fatbin")
+    ap.add_argument("--code-object-version", type=int, default=0,
+                    help="версия код-объекта (4 или 5); 0 — по умолчанию компилятора")
+    ap.add_argument("--extra-flag", action="append", default=[],
+                    help="дополнительный флаг clang (можно несколько)")
     args = ap.parse_args(argv)
 
     src = args.source or (find_source_from_blender(args.blender) if args.blender else None)
@@ -79,6 +83,10 @@ def main(argv=None):
         "-std=c++17",
         "-o", raw,
     ]
+    if args.code_object_version:
+        cflags += ["-mcode-object-version=%d" % args.code_object_version]
+    for extra in args.extra_flag:
+        cflags.append(extra)
     print("Ядро: %s" % kernel_cpp)
     print("Архитектура: %s" % args.arch)
     t0 = time.time()
