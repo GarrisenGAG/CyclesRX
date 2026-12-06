@@ -66,6 +66,10 @@ python tools/cyclesrx/package.py --kernel build/tmp/kernel_gfx803.fatbin.zst
 | `CYCLESRX_HIP_EMU_PREFIX` | 0 | считать `kernel_gpu_prefix_sum` на CPU (точная эмуляция; эксперимент, по умолчанию выключено) |
 | `CYCLESRX_HIP_RUNTIME` | — | путь к другому `amdhip64.dll` (тестирование иного рантайма без правки системы) |
 
+> ⚠️ Не кладите чужие `amdhip64_*.dll` в `PATH`: Blender 5.3 перебирает имена
+> `amdhip64_6.dll` → `amdhip64_7.dll` и, найдя, например, рантайм HIP 7.2,
+> загрузит его вместо шима и упадёт в его `DllMain`.
+
 Настройки процесса — только через окружение: шим не читает файлов.
 
 ## Грабли (проверено на практике)
