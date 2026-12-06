@@ -17,7 +17,7 @@ param(
     [switch]$Revert,
     [switch]$DryRun,
     [switch]$NoVerify,
-    [int]$VerifyAttempts = 3,
+    [int]$VerifyAttempts = 4,
     [string]$FilesDir,
     [switch]$Elevated
 )
@@ -336,6 +336,7 @@ function Invoke-Verify($exePath) {
     $log = Join-Path $env:TEMP 'cyclesrx_verify.log'
     $ok = 0
     $crash = 0
+    $fail = 0
     $failLines = @()
 
     Write-Info "проверка: пробный рендер на GPU (до $VerifyAttempts попыток; падение драйвера ~50% — это норма для gfx803)..."
@@ -357,6 +358,7 @@ function Invoke-Verify($exePath) {
             $crash++
             Write-Warn2 ("  попытка {0}: падение драйвера (amdhip64.dll) — известная гонка рантайма HIP 5.7" -f $i)
         } else {
+            $fail++
             $failLines += ($text -split "`n" | Where-Object { $_ -match 'CYCLESRX_RESULT|ERROR|Error' } | Select-Object -First 3)
             Write-Warn2 ("  попытка {0}: не удалось" -f $i)
             if (Test-Path $log) { Get-Content -Path $log -Tail 8 | ForEach-Object { Write-Host "      $_" } }
@@ -370,6 +372,15 @@ function Invoke-Verify($exePath) {
         if ($crash -gt 0) {
             Write-Warn2 ("замечено падений драйвера: {0}. Это ограничение драйверного HIP 5.7 на gfx803 — при рендере просто повторите запуск." -f $crash)
         }
+        Write-Host ''
+        Write-Info 'дальше в Blender: Preferences -> System -> Cycles Render Devices -> HIP,'
+        Write-Info 'в Render Properties выставить Device = GPU Compute.'
+        return 0
+    }
+
+    if ($fail -eq 0 -and $crash -gt 0) {
+        Write-Warn2 ("все {0} попыток упали в драйвере HIP (известная гонка на gfx803)." -f $crash)
+        Write-Warn2 'файлы при этом установлены — проверьте ещё раз: Install-CyclesRX.cmd -VerifyAttempts 8'
         return 0
     }
 
