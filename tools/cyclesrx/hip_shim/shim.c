@@ -385,8 +385,29 @@ static BOOL CALLBACK rx_init_once(PINIT_ONCE once, PVOID param, PVOID *ctx)
   }
 
   if (g_runtime_path[0]) {
-    g_api.dll = LoadLibraryA(g_runtime_path);
-    rx_log(1, "рантайм задан через CYCLESRX_HIP_RUNTIME: %s -> 0x%p", g_runtime_path, (void *)g_api.dll);
+    /* Грузим указанный рантайм и разрешаем ему искать свои зависимые DLL в его
+     * собственном каталоге: у HIP 6.x/7.x рядом лежат amd_comgr_2.dll и другие,
+     * а стандартный поиск Windows смотрит в каталог приложения, не DLL. */
+    char dir[MAX_PATH];
+    strncpy(dir, g_runtime_path, sizeof(dir) - 1);
+    dir[sizeof(dir) - 1] = 0;
+    char *slash = strrchr(dir, '\\');
+    if (slash) {
+      *slash = 0;
+      AddDllDirectory(dir); /* для LOAD_LIBRARY_SEARCH_USER_DIRS */
+    }
+    g_api.dll = LoadLibraryExA(g_runtime_path, NULL,
+                               LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR |
+                                   LOAD_LIBRARY_SEARCH_DEFAULT_DIRS |
+                                   LOAD_LIBRARY_SEARCH_USER_DIRS);
+    if (!g_api.dll) {
+      const DWORD le = GetLastError();
+      g_api.dll = LoadLibraryA(g_runtime_path);
+      rx_log(0, "LoadLibraryEx(%s) не удался (%lu), пробую обычный LoadLibrary: 0x%p",
+             g_runtime_path, (unsigned long)le, (void *)g_api.dll);
+    }
+    rx_log(1, "рантайм задан через CYCLESRX_HIP_RUNTIME: %s -> 0x%p", g_runtime_path,
+           (void *)g_api.dll);
   }
   if (!g_api.dll) {
     g_api.dll = LoadLibraryA("amdhip64.dll");
