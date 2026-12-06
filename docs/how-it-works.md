@@ -161,8 +161,16 @@ The failure rate stayed inside the noise for every configuration I tried
 
 With n ≤ 24 and a ~56 % base rate, most of those rows are the same random
 variable. The last one is the useful one: priming `prefix_sum` at module load
-moved the crash to module load, not away from it. The trigger is that launch
-itself, not some lazy initialization around it.
+moved the crash to module load, not away from it. The trigger is tied to that
+launch, not to some lazy initialization around it.
+
+One more experiment belongs here because it changes the interpretation. The
+shim can also compute `prefix_sum` itself, on the CPU
+(`CYCLESRX_HIP_EMU_PREFIX=1`). That removes the GPU launch entirely — and the
+crash moves to the first `hipStreamSynchronize` instead. So the prefix-sum
+launch is where the race surfaces, not what causes it; the corrupted state is
+already there and any synchronization point can expose it. The option ships
+off for that reason.
 
 What that means in practice: the renderer is reliable per process, and the
 process is not. `Render-Retry.cmd` restarts it until a file appears. Crashes

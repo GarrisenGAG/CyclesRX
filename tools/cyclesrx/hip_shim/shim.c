@@ -358,7 +358,7 @@ static BOOL CALLBACK rx_init_once(PINIT_ONCE once, PVOID param, PVOID *ctx)
   g_sync_launch = rx_env_int("CYCLESRX_HIP_SYNC_LAUNCH", 0);
   g_warm_kernels = rx_env_int("CYCLESRX_HIP_WARM_KERNELS", 0);
   g_warm_prefix = rx_env_int("CYCLESRX_HIP_WARM_PREFIX", 0);
-  g_emu_prefix = rx_env_int("CYCLESRX_HIP_EMU_PREFIX", 1);
+  g_emu_prefix = rx_env_int("CYCLESRX_HIP_EMU_PREFIX", 0);
   if (rx_env_int("CYCLESRX_HIP_VEH", 0)) {
     AddVectoredExceptionHandler(1, rx_veh);
     rx_log(0, "VEH-логгер установлен");

@@ -56,6 +56,7 @@ Defaults are what the installer ships.
 | `CYCLESRX_HIP_SYNC_LAUNCH` | 0 | synchronize after every kernel launch |
 | `CYCLESRX_HIP_WARM_KERNELS` | 0 | touch each function's metadata (`hipFuncGetAttribute`, occupancy) after `hipModuleGetFunction` |
 | `CYCLESRX_HIP_WARM_PREFIX` | 0 | launch `kernel_gpu_prefix_sum` with `n=0` right after fetching it |
+| `CYCLESRX_HIP_EMU_PREFIX` | 0 | compute `kernel_gpu_prefix_sum` on the CPU instead of the GPU (exact prefix sum; moves the crash rather than fixing it, see the crash notes) |
 | `CYCLESRX_HIP_RUNTIME` | — | path to a different `amdhip64.dll` |
 
 None of the switches fixed the crash; they are kept because they were used to
