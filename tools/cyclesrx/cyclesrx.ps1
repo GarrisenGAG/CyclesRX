@@ -204,7 +204,9 @@ function Write-Manifest($root, $data) {
     $dir = Join-Path $root $Marker
     if (-not (Test-Path $dir)) { New-Item -ItemType Directory -Path $dir | Out-Null }
     $path = Join-Path $dir 'manifest.json'
-    $data | ConvertTo-Json -Depth 6 | Set-Content -Path $path -Encoding UTF8
+    $json = $data | ConvertTo-Json -Depth 6
+    # UTF-8 без BOM: манифест читают и PowerShell, и сторонние инструменты
+    [System.IO.File]::WriteAllText($path, $json, (New-Object System.Text.UTF8Encoding($false)))
 }
 
 function Get-FileHashSafe($path) {
@@ -303,6 +305,10 @@ function Invoke-Install($exePath) {
             Copy-Item -Path $item.Dst -Destination $backupPath -Force
         }
         Copy-Item -Path $item.Src -Destination $item.Dst -Force
+        # повторная установка не должна плодить записи об одном и том же файле
+        $kept = @($entries | Where-Object { $_.path -ne $item.Dst })
+        $entries.Clear()
+        foreach ($e in $kept) { [void]$entries.Add($e) }
         [void]$entries.Add([pscustomobject]@{
             path     = $item.Dst
             existed  = $existed
