@@ -7,7 +7,7 @@
  * исполняет код-объекты gfx803.
  *
  * Что делает шим:
- *   * 109 функций — чистые forwarders на реальный amdhip64.dll (см. gen/shim_exports.def);
+ *   * 101 функция — чистые forwarders на реальный amdhip64.dll (см. gen/shim_exports.def);
  *   * hipGetDevicePropertiesR0600 — перекладывает HIP 5 → HIP 6 по полям;
  *   * hipDeviceGetAttribute — отдаёт значения из свойств устройства и правит
  *     compute capability на 10.0 для gfx80x (иначе апстрим-гейт `major >= 10`
