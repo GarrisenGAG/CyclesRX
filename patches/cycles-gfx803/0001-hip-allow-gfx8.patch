@@ -1,0 +1,30 @@
+diff --git a/src/device/hip/util.h b/src/device/hip/util.h
+index 71ce09a..c4747e0 100644
+--- a/src/device/hip/util.h
++++ b/src/device/hip/util.h
+@@ -7,6 +7,7 @@
+ #ifdef WITH_HIP
+ 
+ #  include <cstring>
++#  include <cstdlib>
+ #  include <string>
+ 
+ #  ifdef WITH_HIP_DYNLOAD
+@@ -61,6 +62,17 @@ static std::string hipDeviceArch(const int hipDevId)
+ 
+ static inline bool hipSupportsDevice(const int hipDevId)
+ {
++  /* CyclesRX: the driver HIP runtime on Windows executes gfx803 code objects
++   * (Polaris), but upstream only allows RDNA1 (cc >= 10). With the environment
++   * variable CYCLESRX_GFX8=1 we allow GCN4 by architecture name - more reliable
++   * than by compute capability (HIP 5.7 may not implement those attributes). */
++  if (getenv("CYCLESRX_GFX8") != nullptr) {
++    const std::string arch = hipDeviceArch(hipDevId);
++    if (arch == "gfx801" || arch == "gfx802" || arch == "gfx803") {
++      return true;
++    }
++  }
++
+   int major, minor;
+   hipDeviceGetAttribute(&major, hipDeviceAttributeComputeCapabilityMajor, hipDevId);
+   hipDeviceGetAttribute(&minor, hipDeviceAttributeComputeCapabilityMinor, hipDevId);

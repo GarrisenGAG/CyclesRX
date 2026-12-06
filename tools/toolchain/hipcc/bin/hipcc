@@ -1,0 +1,18 @@
+#!/usr/bin/env perl
+# "hipcc" stub for hipew: Cycles looks for $HIP_ROCCLR_HOME/bin/hipcc and runs
+# it through `perl`. This forwards the arguments to ../hipcc.py.
+#
+# The script path may arrive in MSYS form (/c/Users/...); normalize it to
+# C:/Users/..., otherwise python would get the non-existent C:\c\Users\...
+use strict;
+use warnings;
+use FindBin;
+
+my $bin = $FindBin::Bin;
+$bin =~ s{^/c/}{C:/}i;          # MSYS -> Windows
+$bin =~ s{^/([a-zA-Z])/}{uc($1).":/"}e;
+
+my $py = "$bin/../hipcc.py";
+$py =~ s{/bin/\.\./}{/};
+
+exec("python", $py, @ARGV) or die "hipcc-gfx803: cannot start python: $!\n";

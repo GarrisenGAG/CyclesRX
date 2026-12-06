@@ -1,0 +1,107 @@
+diff --git a/src/device/hip/queue.cpp b/src/device/hip/queue.cpp
+index a097017..9c5df7f 100644
+--- a/src/device/hip/queue.cpp
++++ b/src/device/hip/queue.cpp
+@@ -10,6 +10,9 @@
+ #  include "device/hip/graphics_interop.h"
+ #  include "device/hip/kernel.h"
+ 
++#  include <chrono>
++#  include <thread>
++
+ CCL_NAMESPACE_BEGIN
+ 
+ /* HIPDeviceQueue */
+@@ -18,7 +21,7 @@ HIPDeviceQueue::HIPDeviceQueue(HIPDevice *device)
+     : DeviceQueue(device), hip_device_(device), hip_stream_(nullptr)
+ {
+   const HIPContextScope scope(hip_device_);
+-  hip_device_assert(hip_device_, hipStreamCreateWithFlags(&hip_stream_, hipStreamNonBlocking));
++  hip_device_assert(hip_device_, hipStreamCreateWithFlags(&hip_stream_, hipStreamDefault));
+ }
+ 
+ HIPDeviceQueue::~HIPDeviceQueue()
+@@ -27,6 +30,7 @@ HIPDeviceQueue::~HIPDeviceQueue()
+   hipStreamDestroy(hip_stream_);
+ }
+ 
++
+ ConcurrentStatesParams HIPDeviceQueue::concurrent_states_params() const
+ {
+   const int max_num_threads = hip_device_->get_num_multiprocessors() *
+@@ -106,6 +110,18 @@ bool HIPDeviceQueue::enqueue(DeviceKernel kernel,
+       break;
+   }
+ 
++  /* CyclesRX debug: kernel launch tracing (CYCLESRX_TRACE_LAUNCH=1). */
++  if (getenv("CYCLESRX_TRACE_LAUNCH") != nullptr) {
++    fprintf(stderr,
++            "[launch] kernel=%d blocks=%d threads=%d shared=%d work=%d\n",
++            (int)kernel,
++            num_blocks,
++            num_threads_per_block,
++            shared_mem_bytes,
++            (int)work_size);
++    fflush(stderr);
++  }
++
+   /* Launch kernel. */
+   assert_success(hipModuleLaunchKernel(hip_kernel.function,
+                                        num_blocks,
+@@ -132,7 +148,25 @@ bool HIPDeviceQueue::synchronize()
+   }
+ 
+   const HIPContextScope scope(hip_device_);
+-  assert_success(hipStreamSynchronize(hip_stream_), "synchronize");
++  /* CyclesRX: polling instead of a blocking wait - the crash happens in the
++   * driver completion path, polling avoids it. */
++  int spins = 0;
++  while (true) {
++    const hipError_t result = hipStreamQuery(hip_stream_);
++    if (result == hipSuccess) {
++      break;
++    }
++    if (result != hipErrorNotReady) {
++      hip_device_assert(hip_device_, result);
++      return false;
++    }
++    if (++spins < 64) {
++      std::this_thread::yield();
++    }
++    else {
++      std::this_thread::sleep_for(std::chrono::microseconds(200));
++    }
++  }
+   debug_synchronize();
+ 
+   return !(hip_device_->have_error());
+@@ -187,11 +221,11 @@ void HIPDeviceQueue::copy_to_device(device_memory &mem)
+   assert(d_ptr != 0);
+   assert(mem.host_pointer != nullptr);
+ 
+-  /* Copy memory to device. */
++  /* Copy memory to device. CyclesRX: synchronous copies - the driver async
++   * threadpool on gfx803 has a race that kills amdhip64.dll. */
+   const HIPContextScope scope(hip_device_);
+-  assert_success(
+-      hipMemcpyHtoDAsync((hipDeviceptr_t)d_ptr, mem.host_pointer, mem.memory_size(), hip_stream_),
+-      "copy_to_device");
++  assert_success(hipMemcpyHtoD((hipDeviceptr_t)d_ptr, mem.host_pointer, mem.memory_size()),
++                 "copy_to_device");
+ }
+ 
+ void HIPDeviceQueue::copy_from_device(device_memory &mem)
+@@ -205,11 +239,10 @@ void HIPDeviceQueue::copy_from_device(device_memory &mem)
+   assert(mem.device_pointer != 0);
+   assert(mem.host_pointer != nullptr);
+ 
+-  /* Copy memory from device. */
++  /* Copy memory from device. CyclesRX: synchronous copy, see copy_to_device. */
+   const HIPContextScope scope(hip_device_);
+   assert_success(
+-      hipMemcpyDtoHAsync(
+-          mem.host_pointer, (hipDeviceptr_t)mem.device_pointer, mem.memory_size(), hip_stream_),
++      hipMemcpyDtoH(mem.host_pointer, (hipDeviceptr_t)mem.device_pointer, mem.memory_size()),
+       "copy_from_device");
+ }
+ 

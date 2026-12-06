@@ -1,0 +1,35 @@
+# build output
+build/
+dist/
+out/
+*.obj
+*.exe
+*.lib
+*.exp
+*.pdb
+*.ilk
+*.dll
+
+# local Cycles checkout and downloaded sources
+work/cycles/
+source/
+reference/
+tools/third_party/
+tools/toolchain/llvm17/
+tools/toolchain/cmake-*/
+tools/toolchain/ninja/
+tools/toolchain/hip-sdk-extract/
+
+# python
+__pycache__/
+*.pyc
+
+# shim build leftovers
+tools/cyclesrx/hip_shim/obj/
+tools/cyclesrx/hip_shim/amdhip64_6.dll
+
+# editor / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

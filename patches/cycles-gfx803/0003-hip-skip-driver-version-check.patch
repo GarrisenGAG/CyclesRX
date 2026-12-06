@@ -1,0 +1,19 @@
+diff --git a/src/device/hip/util.cpp b/src/device/hip/util.cpp
+index a48f8df..cea09ed 100644
+--- a/src/device/hip/util.cpp
++++ b/src/device/hip/util.cpp
+@@ -55,6 +55,14 @@ bool hipSupportsDriver()
+ 
+   LOG_TRACE << "Detected HIP driver version: " << hip_driver_version;
+ 
++  /* CyclesRX: driver HIP 5.x (amdhip64.dll from Adrenalin) is officially
++   * "too old", but it does compile and execute our gfx803 kernels.
++   * In CYCLESRX_GFX8=1 mode the version check is skipped. */
++  if (getenv("CYCLESRX_GFX8") != nullptr) {
++    LOG_TRACE << "CyclesRX: gfx803 mode, skipping HIP driver version check";
++    return true;
++  }
++
+ #  ifdef _WIN32
+   if (hip_driver_version < 60241512) {
+     /* Users get error messages about being unable to find GPU binaries on older GPU drivers.

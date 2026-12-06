@@ -1,0 +1,14 @@
+CyclesRX
+Copyright 2026 CyclesRX contributors
+
+This product includes software developed by the Blender Foundation as part of
+Cycles (https://projects.blender.org/blender/cycles), licensed under the
+Apache License, Version 2.0.
+
+The precompiled kernel distributed in the release archive is a build of that
+Cycles source code for the gfx803 architecture. The patches in
+patches/cycles-gfx803/ are modifications of the same source.
+
+AMD, Radeon and Adrenalin are trademarks of Advanced Micro Devices, Inc.
+Blender is a trademark of the Blender Foundation. This project is not
+affiliated with or endorsed by either.

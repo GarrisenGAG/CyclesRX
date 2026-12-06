@@ -1,0 +1,15 @@
+diff --git a/src/kernel/integrator/shade_volume.h b/src/kernel/integrator/shade_volume.h
+index 6e999bf..d8e11ac 100644
+--- a/src/kernel/integrator/shade_volume.h
++++ b/src/kernel/integrator/shade_volume.h
+@@ -886,9 +886,8 @@ struct VolumeIntegrateState {
+ 
+   /* Extra fields for path guiding and denoising. */
+   PackedSpectrum emission;
+-#  ifdef __DENOISING_FEATURES__
++  /* Multiple scattering albedo. Used by volume sampling (and the denoiser when enabled). */
+   PackedSpectrum albedo;
+-#  endif
+ 
+   /* The distance between the current and the last sample position. */
+   float dt;

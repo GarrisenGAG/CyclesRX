@@ -1,0 +1,19 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 7c0d9fd..c41d077 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -194,6 +194,14 @@ if(NOT APPLE AND NOT (WIN32 AND CMAKE_SYSTEM_PROCESSOR STREQUAL "ARM64"))
+    option(WITH_CYCLES_DEVICE_HIPRT "Enable Cycles AMD HIPRT support" OFF)
+    mark_as_advanced(WITH_CYCLES_DEVICE_HIPRT)
+ 
++  # CyclesRX: HIP SDK 5.x (clang 17, gfx803) uses amdhip64.dll instead of
++  # amdhip64_6.dll. Enable the hipew5-compatible layer when asked.
++  option(CYCLESRX_HIP_SDK_5 "Build against HIP SDK 5.x runtime (amdhip64.dll)" OFF)
++  mark_as_advanced(CYCLESRX_HIP_SDK_5)
++  if(CYCLESRX_HIP_SDK_5)
++    add_compile_definitions(WITH_HIP_SDK_5)
++  endif()
++
+ endif()
+ 
+ # Apple Metal
