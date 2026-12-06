@@ -83,6 +83,7 @@ static int g_warmup;
 static int g_no_lmem_resize;
 static int g_sync_launch;
 static int g_warm_kernels;
+static int g_warm_prefix;
 static int g_launch_api; /* 0 = hipModuleLaunchKernel, 1 = hipExtModuleLaunchKernel, 2 = hipHccModuleLaunchKernel */
 static char g_runtime_path[MAX_PATH];
 static hipStream_t g_shared_stream;
@@ -186,6 +187,7 @@ static BOOL CALLBACK rx_init_once(PINIT_ONCE once, PVOID param, PVOID *ctx)
   g_no_lmem_resize = rx_env_int("CYCLESRX_HIP_NO_LMEM_RESIZE", 0);
   g_sync_launch = rx_env_int("CYCLESRX_HIP_SYNC_LAUNCH", 0);
   g_warm_kernels = rx_env_int("CYCLESRX_HIP_WARM_KERNELS", 0);
+  g_warm_prefix = rx_env_int("CYCLESRX_HIP_WARM_PREFIX", 0);
   {
     char api[32];
     DWORD n = GetEnvironmentVariableA("CYCLESRX_HIP_LAUNCH_API", api, sizeof(api));
@@ -1071,6 +1073,46 @@ RX_EXPORT int hipModuleGetFunction(hipFunction_t *hfunc, hipModule_t hmod, const
   if (r == RXE_OK && hfunc) {
     rx_fn_register(*hfunc, name);
     rx_log(2, "функция ядра: %s -> 0x%p", name, (void *)*hfunc);
+    if (g_warm_prefix && strcmp(name, "kernel_gpu_prefix_sum") == 0) {
+      /* Гипотеза H6: падение всегда на первом запуске prefix_sum (7-я позиция).
+       * Прогреваем функцию сразу при получении — до всех остальных запусков.
+       * Безопасно: в ядре всё под `if (num_values >= local_size)`, при n = 0
+       * тело не исполняется, память не трогается. */
+      typedef int (*fn_malloc)(unsigned long long *, size_t);
+      typedef int (*fn_free)(unsigned long long);
+      typedef int (*fn_memset)(unsigned long long, unsigned char, size_t);
+      typedef int (*fn_dev_sync)(void);
+      fn_malloc fm = (fn_malloc)rx_sym("hipMalloc");
+      fn_free ff = (fn_free)rx_sym("hipFree");
+      fn_memset fms = (fn_memset)rx_sym("hipMemsetD8");
+      fn_dev_sync fs = (fn_dev_sync)rx_sym("hipDeviceSynchronize");
+      if (fm && ff && fms && fs && g_api.launch) {
+        unsigned long long counter = 0;
+        unsigned long long sums = 0;
+        if (fm(&counter, 4096) == RXE_OK) {
+          if (fm(&sums, 4096) == RXE_OK) {
+            fms(counter, 0, 4096);
+            fms(sums, 0, 4096);
+            int n = 0;
+            void *args[3];
+            args[0] = &counter;
+            args[1] = &sums;
+            args[2] = &n;
+            const int wr = g_api.launch(*hfunc, 1, 1, 1, 1024, 1, 1, 0, NULL, args, NULL);
+            fs();
+            rx_log(1, "прогрев kernel_gpu_prefix_sum (n=0) -> %d", wr);
+            ff(sums);
+          }
+          else {
+            rx_log(0, "прогрев prefix_sum: второй hipMalloc не удался");
+          }
+          ff(counter);
+        }
+        else {
+          rx_log(0, "прогрев prefix_sum: hipMalloc не удался");
+        }
+      }
+    }
     if (g_warm_kernels) {
       /* Гипотеза H3: ленивая инициализация per-function состояния драйвера.
        * Трогаем метаданные функции сразу, не запуская её. */

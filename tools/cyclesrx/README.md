@@ -61,6 +61,7 @@ python tools/cyclesrx/package.py --kernel build/tmp/kernel_gfx803.fatbin.zst
 | `CYCLESRX_HIP_LAUNCH_API` | normal | `ext` → `hipExtModuleLaunchKernel`, `hcc` → `hipHccModuleLaunchKernel` (обход багованной ветки, см. docs/10) |
 | `CYCLESRX_HIP_SYNC_LAUNCH` | 0 | синхронизация после каждого запуска ядра (диагностика lifetime аргументов) |
 | `CYCLESRX_HIP_WARM_KERNELS` | 0 | трогать метаданные каждой функции (`hipFuncGetAttribute` + occupancy) сразу после `hipModuleGetFunction` |
+| `CYCLESRX_HIP_WARM_PREFIX` | 0 | «прогреть» `kernel_gpu_prefix_sum` сразу при получении функции (запуск `n=0`, безопасно: тело ядра под `if (num_values >= local_size)`) — проверка гипотезы H6 |
 | `CYCLESRX_HIP_RUNTIME` | — | путь к другому `amdhip64.dll` (тестирование иного рантайма без правки системы) |
 
 Настройки процесса — только через окружение: шим не читает файлов.
