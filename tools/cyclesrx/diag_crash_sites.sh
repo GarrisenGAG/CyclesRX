@@ -20,13 +20,17 @@ mkdir -p "$OUT"
 echo "смещение_RIP | адрес_записи | CPU-поток | модуль"
 for i in $(seq 1 "$N"); do
   rm -f "$SLOG" "$OUT/run.png"
-  CYCLESRX_HIP_LOG=1 CYCLESRX_SELFTEST_SAMPLES=16 \
+  CYCLESRX_HIP_LOG=2 CYCLESRX_SELFTEST_SAMPLES=16 \
   CYCLESRX_SELFTEST_OUT="$(cygpath -w "$OUT/run.png")" \
     timeout 200 "$B" -b --factory-startup --python "$SCRIPT" >"$OUT/run_$i.log" 2>&1
   if grep -q "CYCLESRX_RESULT: OK" "$OUT/run_$i.log"; then
-    echo "  (попытка $i: OK)"
+    cp "$SLOG" "$OUT/shim_ok_$i.log" 2>/dev/null
+    n=$(grep -ac "launch " "$SLOG" 2>/dev/null)
+    pre=$(grep -ac "launch kernel_gpu_prefix_sum" "$SLOG" 2>/dev/null)
+    echo "  (попытка $i: OK; запусков=$n, из них prefix_sum=$pre)"
     continue
   fi
+  cp "$SLOG" "$OUT/shim_$i.log" 2>/dev/null
   base=$(grep -a "init: amdhip64.dll=0x" "$SLOG" | head -1 | sed 's/.*amdhip64.dll=0x\([0-9A-Fa-f]*\).*/\1/')
   addr=$(grep -a "Exception Address" "$OUT/run_$i.log" "$CLOG" 2>/dev/null | head -1 | sed 's/.*: *0x\([0-9A-Fa-f]*\).*/\1/')
   wr=$(grep -a -A3 "Exception Parameters" "$CLOG" 2>/dev/null | grep -a "Parameters\[1\]" | head -1 | sed 's/.*0x\([0-9A-Fa-f]*\).*/\1/')
@@ -36,5 +40,8 @@ for i in $(seq 1 "$N"); do
   else
     off="?"
   fi
-  echo "  попытка $i: RIP+$off | write=0x${wr:-?} | $tid"
+  nlaunch=$(grep -ac "launch " "$SLOG" 2>/dev/null)
+  last=$(grep -a "launch " "$SLOG" 2>/dev/null | tail -1 | sed 's/.*launch //; s/ f=.*//')
+  lastgrid=$(grep -a "launch " "$SLOG" 2>/dev/null | tail -1 | sed 's/.*grid=//; s/ stream.*//')
+  echo "  попытка $i: RIP+$off | write=0x${wr:-?} | запусков до падения=$nlaunch | последний=$last grid=$lastgrid"
 done
