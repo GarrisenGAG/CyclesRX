@@ -44,7 +44,7 @@ two files, and can also implement workarounds for 7 — which is why it exists.
 Blender 5.3 (blender.exe, untouched)
    │  hipew6: LoadLibrary("amdhip64_6.dll"), 125 GetProcAddress calls
    ▼
-amdhip64_6.dll                      the shim (52 KB, two source TUs + generated code)
+amdhip64_6.dll                      the shim (57 KB, two source TUs + generated code)
    │  • 101 forwarders straight into the real runtime
    │  • hipGetDevicePropertiesR0600    HIP 5 -> HIP 6 field translation
    │  • hipDeviceGetAttribute          values from cached properties, cc spoofed to 10.0
