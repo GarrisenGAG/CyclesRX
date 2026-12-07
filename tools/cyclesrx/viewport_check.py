@@ -19,6 +19,27 @@ OUT = os.environ.get("CYCLESRX_VIEWPORT_SHOT") or os.path.join(
     os.environ.get("TEMP", "."), "cyclesrx_viewport.png")
 WAIT = float(os.environ.get("CYCLESRX_VIEWPORT_WAIT", "8"))
 
+
+def close_splash():
+    """Закрывает стартовое окно Blender (иначе скриншот показывает его, а не вьюпорт).
+
+    Отдельного оператора «спрятать splash» в API нет, поэтому посылаем Esc окну
+    процесса через Win32. Если не получилось — просто пишем в лог.
+    """
+    try:
+        import ctypes
+
+        u32 = ctypes.windll.user32
+        hwnd = u32.GetForegroundWindow()
+        if not hwnd:
+            return
+        WM_KEYDOWN, WM_KEYUP, VK_ESCAPE = 0x0100, 0x0101, 0x1B
+        u32.PostMessageW(hwnd, WM_KEYDOWN, VK_ESCAPE, 0)
+        u32.PostMessageW(hwnd, WM_KEYUP, VK_ESCAPE, 0)
+        time.sleep(0.7)
+    except Exception as ex:  # noqa: BLE001
+        print("CYCLESRX_VIEWPORT: splash не закрыт: %s" % ex)
+
 state = {"t0": time.time(), "shot": False, "configured": False}
 
 
@@ -126,6 +147,7 @@ def tick():
         state["shot"] = True
         states = force_rendered()
         print("CYCLESRX_VIEWPORT: состояние перед скриншотом: %s" % states)
+        close_splash()
         try:
             bpy.ops.wm.redraw_timer(type="DRAW_WIN_SWAP", iterations=3)
         except Exception as ex:

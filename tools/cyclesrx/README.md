@@ -62,6 +62,7 @@ python tools/cyclesrx/package.py --kernel build/tmp/kernel_gfx803.fatbin.zst
 | `CYCLESRX_HIP_SYNC_LAUNCH` | 0 | синхронизация после каждого запуска ядра (диагностика lifetime аргументов) |
 | `CYCLESRX_HIP_WARM_KERNELS` | 0 | трогать метаданные каждой функции (`hipFuncGetAttribute` + occupancy) сразу после `hipModuleGetFunction` |
 | `CYCLESRX_HIP_WARM_PREFIX` | 0 | «прогреть» `kernel_gpu_prefix_sum` сразу при получении функции (запуск `n=0`, безопасно: тело ядра под `if (num_values >= local_size)`) — проверка гипотезы H6 |
+| `CYCLESRX_HIP_HOOK_RELEASE` | 1 | подменять в памяти драйвера `release()` (amdhip64+0x3A8D60), чтобы пропускать `release()` для заведомо мусорного указателя — это и есть обход падений (см. docs/11 §12.8); `0` — выключить |
 | `CYCLESRX_HIP_VEH` | 0 | vectored exception handler: при AV внутри драйвера пишет регистры и стек, развёрнутый по `.pdata`, в `%TEMP%\cyclesrx-veh.log` |
 | `CYCLESRX_HIP_EMU_PREFIX` | 0 | считать `kernel_gpu_prefix_sum` на CPU (точная эмуляция; эксперимент, по умолчанию выключено) |
 | `CYCLESRX_HIP_RUNTIME` | — | путь к другому `amdhip64.dll` (тестирование иного рантайма без правки системы) |

@@ -89,6 +89,115 @@ static int g_emu_prefix;
 static FARPROC rx_sym(const char *name);
 static void rx_log(int level, const char *fmt, ...);
 
+/* ------------------------------------------------- хук release() в драйвере
+ * Причина падений: в teardown аргументов ядра драйвер обходит массив объектов
+ * памяти и вызывает release() для записи, у которой обнулён младший dword
+ * (мусорный указатель). Мы проверяем указатель на входе в release() и для
+ * заведомо невалидного возвращаем 0, не трогая память.
+ *
+ * release() (amdhip64+0x3A8D60 на этой сборке) начинается с
+ *   48 89 5C 24 08   mov [rsp+8], rbx
+ *   57               push rdi
+ *   48 83 EC 20      sub  rsp, 0x20
+ * Первые 5 байт — целая инструкция, поэтому patch-safe: ставим E9 rel32 на
+ * «шлюз» рядом с драйвером, шлюз делает абсолютный jmp на наш обработчик.
+ * Трамплин = скопированные 5 байт + абсолютный jmp на fn+5.
+ */
+static int (*g_release_tramp)(void *);
+static int g_hook_release;
+static int g_want_hook_release;
+static long g_hook_skipped;
+
+static void *rx_alloc_near(void *target, size_t size)
+{
+  SYSTEM_INFO si;
+  GetSystemInfo(&si);
+  const DWORD64 gran = si.dwAllocationGranularity ? si.dwAllocationGranularity : 0x10000;
+  const DWORD64 t = (DWORD64)(ULONG_PTR)target;
+  for (DWORD64 delta = gran; delta < 0x3F000000ULL; delta += gran) {
+    void *r = VirtualAlloc((void *)(ULONG_PTR)(t - delta), size, MEM_COMMIT | MEM_RESERVE,
+                           PAGE_EXECUTE_READWRITE);
+    if (r) {
+      return r;
+    }
+    r = VirtualAlloc((void *)(ULONG_PTR)(t + delta), size, MEM_COMMIT | MEM_RESERVE,
+                     PAGE_EXECUTE_READWRITE);
+    if (r) {
+      return r;
+    }
+  }
+  return NULL;
+}
+
+static int rx_release_hook(void *p)
+{
+  const DWORD64 v = (DWORD64)(ULONG_PTR)p;
+  int bad = 0;
+  if (v == 0 || (v & 0xFFFFFFFFull) == 0) {
+    bad = 1; /* ровно наша подпись: 0x<hi32>00000000 */
+  }
+  else {
+    MEMORY_BASIC_INFORMATION mbi;
+    if (!VirtualQuery(p, &mbi, sizeof(mbi)) || mbi.State != MEM_COMMIT ||
+        (mbi.Protect & (PAGE_NOACCESS | PAGE_GUARD))) {
+      bad = 1;
+    }
+  }
+  if (bad) {
+    g_hook_skipped++;
+    if (g_hook_skipped <= 5) {
+      rx_log(1, "release(): пропущен мусорный указатель 0x%llX (всего %ld)",
+             (unsigned long long)v, g_hook_skipped);
+    }
+    return 0;
+  }
+  return g_release_tramp ? g_release_tramp(p) : 0;
+}
+
+static void rx_install_release_hook(void *dll)
+{
+  const DWORD64 base = (DWORD64)(ULONG_PTR)dll;
+  unsigned char *fn = (unsigned char *)(ULONG_PTR)(base + 0x3A8D60);
+  const unsigned char want[5] = {0x48, 0x89, 0x5C, 0x24, 0x08};
+  if (memcmp(fn, want, sizeof(want)) != 0) {
+    rx_log(0, "хук release(): сигнатура не совпала (%02X %02X %02X %02X %02X), пропускаю",
+           fn[0], fn[1], fn[2], fn[3], fn[4]);
+    return;
+  }
+  unsigned char *page = (unsigned char *)rx_alloc_near(fn, 0x1000);
+  if (!page) {
+    rx_log(0, "хук release(): не удалось выделить страницу рядом с драйвером");
+    return;
+  }
+  /* шлюз: FF 25 00 00 00 00 <imm64> — jmp qword ptr [rip+0] */
+  page[0] = 0xFF;
+  page[1] = 0x25;
+  *(DWORD *)(page + 2) = 0;
+  *(void **)(page + 6) = (void *)&rx_release_hook;
+
+  /* трамплин: 5 байт пролога + абсолютный jmp на fn+5 */
+  unsigned char *tramp = page + 0x40;
+  memcpy(tramp, fn, 5);
+  tramp[5] = 0xFF;
+  tramp[6] = 0x25;
+  *(DWORD *)(tramp + 7) = 0;
+  *(void **)(tramp + 11) = (void *)(fn + 5);
+  g_release_tramp = (int (*)(void *))tramp;
+
+  DWORD old = 0;
+  if (!VirtualProtect(fn, 16, PAGE_EXECUTE_READWRITE, &old)) {
+    rx_log(0, "хук release(): VirtualProtect не удался (%lu)", (unsigned long)GetLastError());
+    return;
+  }
+  const DWORD64 rel = (DWORD64)(page) - ((DWORD64)(ULONG_PTR)fn + 5);
+  fn[0] = 0xE9;
+  *(DWORD *)(fn + 1) = (DWORD)rel;
+  VirtualProtect(fn, 16, old, &old);
+  FlushInstructionCache(GetCurrentProcess(), fn, 16);
+  g_hook_release = 1;
+  rx_log(1, "хук release(): установлен (fn=0x%p, шлюз=0x%p)", (void *)fn, (void *)page);
+}
+
 /* ------------------------------------------------------------ VEH-логгер
  * Ловит AV внутри драйвера, пишет регистры и стек, развёрнутый по .pdata
  * (RtlVirtualUnwind), в тот же журнал. Нужен, чтобы узнать, откуда драйвер
@@ -359,6 +468,7 @@ static BOOL CALLBACK rx_init_once(PINIT_ONCE once, PVOID param, PVOID *ctx)
   g_warm_kernels = rx_env_int("CYCLESRX_HIP_WARM_KERNELS", 0);
   g_warm_prefix = rx_env_int("CYCLESRX_HIP_WARM_PREFIX", 0);
   g_emu_prefix = rx_env_int("CYCLESRX_HIP_EMU_PREFIX", 0);
+  g_want_hook_release = rx_env_int("CYCLESRX_HIP_HOOK_RELEASE", 1);
   if (rx_env_int("CYCLESRX_HIP_VEH", 0)) {
     AddVectoredExceptionHandler(1, rx_veh);
     rx_log(0, "VEH-логгер установлен");
@@ -423,6 +533,10 @@ static BOOL CALLBACK rx_init_once(PINIT_ONCE once, PVOID param, PVOID *ctx)
   if (!g_api.dll) {
     rx_log(0, "FATAL: не удалось загрузить драйверный amdhip64.dll (%lu)", (unsigned long)GetLastError());
     return TRUE;
+  }
+
+  if (g_want_hook_release) {
+    rx_install_release_hook(g_api.dll);
   }
 
   g_api.get_props5 = (int (*)(void *, int))rx_sym("hipGetDeviceProperties");
