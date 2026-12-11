@@ -8,7 +8,7 @@
 | CPU | Xeon E5-2650 v2, 8 cores / 8 threads |
 | OS | Windows 11 Pro, build 26200 |
 | Driver | Adrenalin 31.0.21925.1001, `amdhip64.dll` 10.0.3584.0 (HIP 5.7) |
-| Blender | 5.3.0, Steam build |
+| Blender | 5.3.1, Steam build |
 | Kernel compiler | clang 17.0.6 from HIP SDK 5.7.1, MSVC STL from VS 17.8 |
 
 That is the only configuration this has run on. Everything else in this
@@ -78,18 +78,31 @@ the render alone is about 8× faster than the CPU.
 
 ## Known limitations
 
-1. **The driver race.** ~50 % of processes crash in `amdhip64.dll`. See
-   [the crash](how-it-works.md#the-crash). Retry.
-2. **Kernel build without early inlining produces a black frame.** The kit's
+1. **Shadows are wrong on the GPU.** The shadow-ray traversal returns false
+   hits, so lit surfaces can render with no direct light at all — 83 % of a
+   plain lit plane is black, and 99.8 % when the light is overhead. Everything
+   else in the frame matches the CPU bit for bit with shadow casting off. Not
+   fixed; see [the shadows](how-it-works.md#the-shadows). Until then, render
+   final frames on the CPU.
+2. **The driver race is worked around, not solved.** The shim patches one
+   function inside the loaded driver and skips the bad `release()`. That costs
+   about 44 MB/h of leaked driver objects on a long render, and it depends on
+   the driver build: the installer finds the function by a fingerprint of its
+   prologue and warns if it is missing. `Render-Retry.cmd` still exists for
+   builds where the hook does not apply.
+3. **Kernel build without early inlining produces a black frame.** The kit's
    kernel is built correctly; if you rebuild it yourself, keep
    `-amdgpu-early-inline-all=true` (the wrapper does).
-3. **Register/block-size tuning does not work on this runtime.** 256 threads
+4. **Register/block-size tuning does not work on this runtime.** 256 threads
    with 128 VGPRs compiles but fails to launch. The upstream 1024 threads /
    64 VGPRs is the working configuration.
-4. **No GPU denoising.** OIDN 2.x has no gfx803 device. CPU denoising is fine.
-5. **No OSL.** The kernel is built with `WITH_CYCLES_OSL=OFF`; OSL scenes
+5. **No GPU denoising.** OIDN 2.x has no gfx803 device. CPU denoising is fine.
+6. **No OSL.** The kernel is built with `WITH_CYCLES_OSL=OFF`; OSL scenes
    render without OSL.
-6. **No viewport interop layer.** Frames reach the viewport through Blender's
+7. **No viewport interop layer.** Frames reach the viewport through Blender's
    normal copy path, not through a GPU/GL interop texture. It works; it is not
    the zero-copy path new cards get.
-7. **Steam updates remove the files.** Re-run the installer after an update.
+8. **Steam updates replace Blender.** Re-run the installer after an update. It
+   compares the SHA-256 of `blender.exe` against the kernel metadata and warns
+   when the binary changed, because the file version (`5.3`) does not change
+   between patch releases.

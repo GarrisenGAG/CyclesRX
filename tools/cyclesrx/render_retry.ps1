@@ -1,14 +1,14 @@
-﻿# CyclesRX: render a .blend with retries (works around driver HIP 5.7 crashes on gfx803).
+﻿# CyclesRX: render a .blend file with retries (works around driver HIP 5.7 crashes).
 #
-# The driver HIP runtime on gfx803 dies in about half of all process runs
-# (a race in the amdhip64.dll completion path). Crashes always happen early,
-# so simply rerunning the process gets the job done.
+# The driver HIP on gfx803 crashes in roughly half of all process runs
+# (a race in the amdhip64.dll completion path). The crash is always early, so
+# re-running the process gives an almost guaranteed result.
 #
 #   Render-Retry.cmd scene.blend out.png 3 12
-#     scene.blend  - scene file
-#     out.png      - output path (last frame or sequence)
-#     attempts     - number of attempts (default 6)
-#     frame        - frame number (defaults to the one stored in the file)
+#     scene.blend  — scene file
+#     out.png      — where to write (last frame/sequence)
+#     attempts     — number of attempts (6 by default)
+#     frame        — frame number (taken from the file by default)
 [CmdletBinding()]
 param(
     [Parameter(Mandatory = $true)][string]$Blend,
@@ -21,7 +21,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
-# UTF-8 console output, otherwise the messages are mangled at cp866.
+# UTF-8 in the console: otherwise non-ASCII text is unreadable under cp866.
 try { chcp 65001 | Out-Null } catch { }
 try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false) } catch { }
 
@@ -51,7 +51,7 @@ for ($i = 1; $i -le $Attempts; $i++) {
     $template = Join-Path $outDir (([System.IO.Path]::GetFileNameWithoutExtension($Out)) + '_####')
     $argList = @('-b', $Blend, '-o', $template, '-F', 'PNG')
 
-    # Force the scene to Cycles + GPU (unless the user asked otherwise via env).
+    # Switch the scene to Cycles + GPU (unless the user asked otherwise via env).
     $forceGpu = Join-Path $ScriptDir 'force_gpu.py'
     if (Test-Path $forceGpu) {
         $argList += @('--python', $forceGpu)
@@ -73,12 +73,12 @@ for ($i = 1; $i -le $Attempts; $i++) {
         exit 0
     }
     if ($text -match 'EXCEPTION_ACCESS_VIOLATION') {
-        Write-Host '[CyclesRX] HIP driver crashed (the known gfx803 race), retrying...'
+        Write-Host '[CyclesRX] the HIP driver crashed (a known race on gfx803), retrying...'
     } else {
-        Write-Host '[CyclesRX] render produced no file, log tail:'
+        Write-Host '[CyclesRX] the render produced no file, details in the log:'
         Get-Content -Path $log -Tail 12 -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "    $_" }
     }
 }
 
-Write-Host '[CyclesRX] out of attempts.'
+Write-Host '[CyclesRX] all attempts exhausted.'
 exit 1

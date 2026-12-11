@@ -122,8 +122,9 @@ normal machine, and the kernel ABI is tied to the Blender version anyway.
 
 ## The crash
 
-The one problem that is not solved. About half of all GPU processes die with an
-access violation inside `amdhip64.dll`. The facts, all from crash logs and
+About half of all GPU processes used to die with an access violation inside
+`amdhip64.dll`. That is fixed now — the fix and its cost are at the end of this
+section — but the analysis is what the fix came out of, so it stays. The facts, all from crash logs and
 disassembly of the installed DLL:
 
 - RIP is always `amdhip64.dll+0x3a8d72`. At `+0x3a8da0` there is
@@ -176,3 +177,59 @@ What that means in practice: the renderer is reliable per process, and the
 process is not. `Render-Retry.cmd` restarts it until a file appears. Crashes
 happen in the first seconds, so a retry costs little. If ten attempts in a row
 fail, something else is wrong — open an issue with the logs.
+
+### The fix
+
+The crash is a `release()` of a corrupted pointer inside the driver. The shim
+now patches that one function in the loaded `amdhip64.dll`: it finds the entry
+point by a 48-byte fingerprint of the prologue (on the tested build
+`+0x3A8D60`), copies the prologue into a trampoline and routes calls through a
+handler that skips the release when the pointer is provably garbage. The rest
+of the driver is untouched, and nothing on disk is modified.
+
+The result is written to `%TEMP%\cyclesrx-hook.status` as
+`installed=1 offset=0x3A8D60 match=scan skipped=N`. If the fingerprint is not
+found — another driver build — the file says `installed=0 match=missing` and
+the installer warns instead of failing silently.
+
+Measured with the hook in place: 300 out of 300 processes exited cleanly, and a
+headless soak rendered 96 frames over eight hours without a single failure.
+
+The cost is measurable too: every skipped `release()` leaks one driver object,
+about 123 KB, roughly 32 per frame. Over eight hours that came to +378 MB, a
+steady 44 MB/h. A CPU control run of the same soak leaked 0 MB/h, so the growth
+is the skipped releases, not Blender. For a one- or two-hour render that is
+50–100 MB; for a 24-hour one, about a gigabyte. It disappears completely only
+if the driver's own corruption is fixed, which needs AMD.
+
+## The shadows
+
+There is a second defect, and it is not fixed. On gfx803 the shadow-ray
+traversal returns false hits: surfaces that should be lit receive no direct
+light at all.
+
+Measured on a single plane with a point light, one sample per pixel: with the
+light to the side, 83 % of the pixels are black on the GPU and 0 % on the CPU;
+with the light directly overhead, 99.8 % against 0 %. The pixels that are not
+black match the CPU exactly. Turning shading shadows off
+(`light.use_shadow = False`) makes the GPU frame match the CPU bit for bit, so
+geometry, materials, lighting, the integrator and denoising are all correct —
+it is the shadow ray and nothing else.
+
+Ruled out by experiment: the shim's switches (serialize, sync launch, single
+stream, no host-mapped memory), every kernel build kept in the tree, a
+self-intersection bias up to 1 mm, `-fno-fast-math`, a naive replacement for
+the path-index compaction, the CPU `prefix_sum` emulation, light type, material,
+world, camera, resolution, light count, and code object v4 (which crashes the
+driver at the first dispatch on this Cycles).
+
+The evidence points at the private/dynamic stack: the kernel reports
+`private_segment_fixed_size = 0` with `uses_dynamic_stack = true`, both
+traversals keep `int traversal_stack[192]` per thread, and an earlier
+mini-kernel with a private array also completed without writing its results.
+
+Until this is fixed, **final frames should be rendered on the CPU**; the GPU is
+good for previews. `bench/probe2.py` and `bench/probe4.py` in the development
+tree reproduce it in about a minute. One trap when doing so: unless you set
+`prefs.compute_device_type = 'HIP'` and enable the device yourself, Blender
+quietly renders on the CPU and the probe "passes" against itself.

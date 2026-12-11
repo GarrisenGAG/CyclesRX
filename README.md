@@ -12,7 +12,7 @@ Blender itself is not modified. Two files are added, and the installer can
 remove them again.
 
 Tested on one machine: RX 580 2048SP (gfx803), Windows 11 build 26200, Adrenalin
-31.0.21925.1001 (HIP 5.7), Blender 5.3.0 from Steam. Every number below was
+31.0.21925.1001 (HIP 5.7), Blender 5.3.1 from Steam. Every number below was
 measured there, not estimated.
 
 ## What works
@@ -38,32 +38,42 @@ this (full process time, including scene load):
 | cube + sky (Hosek-Wilkie), 800×500, 256 spp | 5.9 s | 8.6 s | 1.5× |
 | cube volume, 800×500, 64 spp | 8.7 s | 11.0 s | 1.3× |
 
-The GPU column includes retries after driver crashes. Measuring only the render
+The GPU column was measured with the release() hook in place, so it no longer
+includes retries. Measuring only the render
 itself on the 256-spp monkey frame gives about 2.8 s against 23 s on the CPU,
 so roughly 8×; the fixed start-up is what eats the advantage on small frames.
 
 ## The catch
 
-About half of all GPU processes die with an access violation inside
-`amdhip64.dll`, always at the same offset (`+0x3a8d72`), always on the same
-launch — the first `kernel_gpu_prefix_sum` call. The faulting instruction is a
-reference-count increment on a pointer whose low 32 bits are zero. It is a race
-in the driver's completion path: a standalone Cycles build on the native HIP 5
-API crashes at the same offset without the shim, and none of the API-level
-workarounds I tried moved the failure rate outside the noise. The details are
-in [docs/how-it-works.md](docs/how-it-works.md#the-crash).
+Two things are wrong on gfx803, and both come from the driver side rather than
+from Cycles.
 
-The practical rule is to retry. Crashes happen early, a retry costs a couple of
-seconds, and 5–10 attempts almost always produce the frame. `Render-Retry.cmd`
-does that for background renders:
+**The crash is worked around.** About half of all GPU processes used to die
+with an access violation inside `amdhip64.dll`, always at the same offset
+(`+0x3a8d72`): a reference-count increment on a pointer whose low 32 bits are
+zero. The shim now finds that `release()` by a 48-byte fingerprint of its
+prologue and skips calls that carry a garbage pointer. Three hundred processes
+in a row then exited cleanly, and a headless soak rendered 96 frames over eight
+hours without a failure. The cost is a leak: every skipped release leaves one
+driver object behind, about 44 MB per hour of rendering. The result is written
+to `%TEMP%\cyclesrx-hook.status`; on another driver build, where the
+fingerprint is missing, the installer warns instead of failing quietly, and
+`Render-Retry.cmd` still covers that case.
+
+**The shadows are not.** The shadow-ray traversal returns false hits, so lit
+surfaces can render with no direct light at all — 83 % of a plain lit plane,
+99.8 % with the light directly overhead, against 0 % on the CPU. With shadow
+casting switched off the GPU frame matches the CPU bit for bit, so the rest of
+the pipeline is correct. What has been ruled out is listed in
+[docs/how-it-works.md](docs/how-it-works.md#the-shadows). Until it is fixed,
+render final frames on the CPU and use the GPU for previews.
+
+The crash section below keeps the retry wrapper for builds where the hook does
+not apply. Crashes happen in the first seconds, so a retry costs little:
 
 ```bat
 Render-Retry.cmd scene.blend out.png 6
 ```
-
-Interactive rendering has no wrapper: if Blender disappears, start it again.
-That is ugly, and fixing it properly needs a different HIP runtime or a patch
-inside AMD's DLL, neither of which I have.
 
 ## Requirements
 
@@ -73,7 +83,9 @@ inside AMD's DLL, neither of which I have.
 - An Adrenalin driver whose HIP runtime is 5.7 (31.0.21925.1001 here). Drivers
   that moved to HIP 6 are untested.
 - Blender 5.3.x. The kernel is compiled against the Cycles sources shipped with
-  5.3.0; another minor version needs a kernel rebuild.
+  5.3.1; another minor version needs a kernel rebuild. The installer compares
+  the SHA-256 of `blender.exe` with the kernel metadata, because the file
+  version (`5.3`) is identical across patch releases.
 - A Steam install or a regular one. The installer checks Steam libraries,
   `Program Files`, the registry and `PATH`.
 
@@ -150,12 +162,13 @@ has the exact versions and the reasons.
 
 | Symptom | What it means |
 |---|---|
-| Blender exits with `0xC0000005`, no render | The driver race. Retry, or use `Render-Retry.cmd`. |
+| Blender exits with `0xC0000005`, no render | The release() hook did not install. Check `%TEMP%\cyclesrx-hook.status` (`installed=0` means another driver build); `Render-Retry.cmd` covers that case. |
+| Lit surfaces render black, shadows look wrong | The shadow-traversal defect. Render the final frame on the CPU. |
 | No HIP device in Preferences | The shim is not being loaded. Check that `amdhip64_6.dll` sits next to `blender.exe`, then look at `%TEMP%\cyclesrx-hip.log`. |
 | `HIP backend requires AMD RDNA graphics card or up` | That message is from an unpatched standalone build. In Blender it means the shim did not load. |
 | Black frame, no errors | The kernel was built without `-amdgpu-early-inline-all`, or from a different Blender version. Rebuild it. |
 | Installer cannot find the Cycles folder | The Blender build does not ship `scripts/addons_core/cycles` (some distro builds strip it). |
-| Steam updated Blender and GPU rendering stopped | Run the installer again. If the minor version changed, rebuild the kernel. |
+| Steam updated Blender and GPU rendering stopped | Run the installer again: it checks `blender.exe` by SHA-256 and warns when the kernel no longer matches. If the minor version changed, rebuild the kernel. |
 | Installer says the test render failed on all attempts | Check `%TEMP%\cyclesrx_verify.log` and `%TEMP%\cyclesrx-hip.log`; the files are installed either way. |
 
 Environment variables understood by the shim (logging, compatibility switches)
@@ -166,9 +179,10 @@ are listed in [tools/cyclesrx/README.md](tools/cyclesrx/README.md).
 ```
 docs/                     how it works, compatibility, build instructions
 patches/cycles-gfx803/    five patches for a standalone Cycles 5.3 build
-tools/cyclesrx/           installer, self-test, retry wrapper, diagnostics
+tools/cyclesrx/           installer, self-test, soaks, retry wrapper, diagnostics
 tools/cyclesrx/hip_shim/  shim sources and the generator for its export tables
 tools/toolchain/hipcc/    hipcc wrapper used for kernel builds
+bench/                    minimal probes that isolate a rendering defect
 ```
 
 The repository does not contain build output or a copy of Cycles. The Blender

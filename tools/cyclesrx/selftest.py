@@ -1,14 +1,14 @@
-"""GPU self-test for Cycles inside Blender (run via `blender -b --python`).
+"""Cycles GPU self-test inside Blender (run via `blender -b --python`).
 
-Checks:
+What it checks:
   1. the HIP device is visible and can be enabled;
-  2. a frame renders on the GPU (Cycles, device=GPU);
-  3. the denoiser (OIDN on CPU) is on and runs;
-  4. the compositor takes part in the output (nodes, when the API allows);
+  2. a frame is rendered on the GPU (Cycles, device=GPU);
+  3. the denoiser (OIDN, CPU) is enabled and works;
+  4. the compositor takes part in the output (nodes, if the API is available);
   5. the PNG is written and is not black.
 
-Prints `CYCLESRX_RESULT: OK ...` or `CYCLESRX_RESULT: FAIL ...` and exits
-with 0/3; the installer keys off that line.
+Prints a `CYCLESRX_RESULT: OK ...` or `CYCLESRX_RESULT: FAIL ...` line and exits
+with code 0/3 — that is what the installer goes by.
 """
 
 import os
@@ -37,7 +37,7 @@ def cycles_prefs():
 def main():
     prefs = cycles_prefs()
     if prefs is None:
-        print("CYCLESRX_RESULT: FAIL cycles add-on not found")
+        print("CYCLESRX_RESULT: FAIL no cycles add-on")
         return 3
 
     try:
@@ -55,7 +55,7 @@ def main():
     print("CYCLESRX_DEVICES: %s" % [(d.name, d.type, d.use) for d in devs])
     hip = [d for d in devs if d.type == "HIP"]
     if not hip:
-        print("CYCLESRX_RESULT: FAIL no HIP device in the Cycles device list")
+        print("CYCLESRX_RESULT: FAIL no HIP device in the Cycles list")
         return 3
 
     for d in prefs.devices:
@@ -78,7 +78,7 @@ def main():
     scene.render.filepath = OUT
     scene.render.use_compositing = True
 
-    # Compositor: enable the tree and add Glare when the API allows it.
+    # Compositor: enable the tree and (if the API is in place) add Glare.
     # Blender 5.x: scene.compositing_node_group; 4.x: scene.node_tree.
     comp_ok = False
     try:
@@ -100,7 +100,7 @@ def main():
             if out_node is None:
                 out_node = next((n for n in tree.nodes if n.type == "GROUP_OUTPUT"), None)
             if out_node is None:
-                # 5.x: group output node + a socket in the interface
+                # 5.x: group output + a socket in the interface
                 out_node = tree.nodes.new("NodeGroupOutput")
                 if hasattr(tree, "interface"):
                     tree.interface.new_socket(name="Image", in_out="OUTPUT",
@@ -119,7 +119,7 @@ def main():
         bpy.ops.render.render(write_still=True)
     except Exception:
         traceback.print_exc()
-        print("CYCLESRX_RESULT: FAIL render failed")
+        print("CYCLESRX_RESULT: FAIL render crashed")
         return 3
 
     if not os.path.isfile(OUT):
@@ -145,7 +145,7 @@ try:
     code = main()
 except Exception:
     traceback.print_exc()
-    print("CYCLESRX_RESULT: FAIL exception in selftest")
+    print("CYCLESRX_RESULT: FAIL exception in the self-test")
     code = 3
 
 sys.exit(code)

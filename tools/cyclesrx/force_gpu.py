@@ -1,9 +1,9 @@
 """Force the scene onto Cycles + GPU (HIP) before rendering.
 
-Run as `blender -b file.blend --python force_gpu.py`. If no HIP device is
-available the scene stays on CPU and still renders.
+Run as `blender -b file.blend --python force_gpu.py`. If there is no HIP device,
+the scene stays on CPU — the render still happens.
 
-Environment: CYCLESRX_RENDER_SAMPLES overrides the sample count.
+Variables: CYCLESRX_RENDER_SAMPLES — override the number of samples.
 """
 
 import os

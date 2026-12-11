@@ -15,9 +15,16 @@ The installer, the shim sources, and the scripts used to verify a card.
 | `test_stability.sh` | runs the self-test N times and counts driver crashes |
 | `diag_crash_sites.sh` | extracts RIP offsets and fault addresses from the crash logs |
 | `verify_features_gpu.sh` | feature scene on the GPU with retries |
-| `build_kernel.py` | builds `kernel_gfx803.fatbin.zst` from the sources inside Blender |
+| `build_kernel.py` | builds `kernel_gfx803.fatbin.zst` from the sources inside Blender; writes `<out>.meta.json` (Blender version plus the SHA-256 of `blender.exe`), `--meta-only` refreshes the metadata without a rebuild |
 | `package.py` | assembles `dist/CyclesRX` |
+| `soak_headless.py` | long background soak: renders on a timer and samples private bytes plus the skipped `release()` count |
+| `soak_gui.py` | the same in a GUI session (needs working WGL) |
+| `soak_leak.ps1` | long render with memory sampling only |
+| `diag/collect_gpu_hang.ps1` | collects event logs, TDR settings, live kernel dumps and the running `.blend` when the GPU hangs |
 | `hip_shim/` | shim sources: `shim.c`, `props5_tu.c`, `props6_tu.c`, `gen_shim.py`, generated tables in `gen/`, `build_shim.bat` |
+
+The minimal probes used to isolate rendering defects live in
+[`bench/`](../../bench/README.md).
 
 Build instructions are in [../../docs/building.md](../../docs/building.md).
 
@@ -57,7 +64,13 @@ Defaults are what the installer ships.
 | `CYCLESRX_HIP_WARM_KERNELS` | 0 | touch each function's metadata (`hipFuncGetAttribute`, occupancy) after `hipModuleGetFunction` |
 | `CYCLESRX_HIP_WARM_PREFIX` | 0 | launch `kernel_gpu_prefix_sum` with `n=0` right after fetching it |
 | `CYCLESRX_HIP_EMU_PREFIX` | 0 | compute `kernel_gpu_prefix_sum` on the CPU instead of the GPU (exact prefix sum; moves the crash rather than fixing it, see the crash notes) |
+| `CYCLESRX_HIP_HOOK_RELEASE` | 1 | patch the driver's `release()` in memory and skip calls with a garbage pointer (see [the fix](../../docs/how-it-works.md#the-fix)) |
+| `CYCLESRX_HIP_VEH` | 0 | install a vectored exception handler that logs and resumes where the driver faults |
 | `CYCLESRX_HIP_RUNTIME` | — | path to a different `amdhip64.dll` |
+
+The hook writes `%TEMP%\cyclesrx-hook.status`:
+`installed=1 offset=0x3A8D60 match=scan skipped=N`, or `installed=0 match=missing`
+when the fingerprint of the function is not found in the loaded driver.
 
 None of the switches fixed the crash; they are kept because they were used to
 rule things out and are useful when testing a different runtime. See
