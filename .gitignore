@@ -58,3 +58,16 @@ tools/cyclesrx/hip_shim/*.exp
 tools/cyclesrx/hip_shim/*.obj
 tools/cyclesrx/hip_shim/*.pdb
 
+
+# тестовая копия Blender с установленным CyclesRX (2 ГБ)
+blender-test/
+
+# артефакты прогонов и проб (тяжёлые, воспроизводятся)
+bench/**/*.png
+bench/*.png
+bench/*.blend
+bench/**/*.blend
+
+# питоновский кэш
+__pycache__/
+*.pyc
