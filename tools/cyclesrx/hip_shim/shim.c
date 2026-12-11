@@ -107,6 +107,55 @@ static int (*g_release_tramp)(void *);
 static int g_hook_release;
 static int g_want_hook_release;
 static long g_hook_skipped;
+static DWORD g_hook_offset;
+static const char *g_hook_match = "none";
+static unsigned char *g_hook_fn;      /* пропатченный release() */
+static unsigned char g_hook_orig[5];  /* его исходные 5 байт */
+
+/* Отпечаток release() из amdhip64.dll 10.0.3584.0 (RVA 0x3A8D60).
+ * 48 байт; в .text этого драйвера встречается ровно один раз (проверено
+ * побайтовым поиском по файлу). Первые 5 байт — целая инструкция
+ * `mov [rsp+8], rbx`, поэтому трамплин копирует ровно 5 байт. */
+static const unsigned char g_release_fp[48] = {
+    0x48, 0x89, 0x5C, 0x24, 0x08, 0x57, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x8B,
+    0xD9, 0xBF, 0xFF, 0xFF, 0xFF, 0xFF, 0xF0, 0x0F, 0xC1, 0x79, 0x08, 0x83,
+    0xEF, 0x01, 0x75, 0x16, 0x48, 0x8B, 0x11, 0xFF, 0x52, 0x08, 0x84, 0xC0,
+    0x74, 0x0C, 0x4C, 0x8B, 0x03, 0x8D, 0x57, 0x01, 0x48, 0x8B, 0xCB, 0x41};
+
+/* Статус хука в %TEMP%\cyclesrx-hook.status: его читает установщик и соак.
+ * Пишется при установке, при первых пропусках и далее каждые 256 — чтобы не
+ * зависеть от atexit/DllMain (там loader lock и файловый ввод-вывод нельзя). */
+static void rx_status_write(void)
+{
+  char path[MAX_PATH];
+  DWORD n = GetEnvironmentVariableA("TEMP", path, sizeof(path));
+  if (n == 0 || n >= sizeof(path) || strlen(path) + 24 >= sizeof(path)) {
+    return;
+  }
+  strcat(path, "\\cyclesrx-hook.status");
+  FILE *f = fopen(path, "w");
+  if (!f) {
+    return;
+  }
+  fprintf(f, "installed=%d offset=0x%lX match=%s skipped=%ld\n", g_hook_release,
+          (unsigned long)g_hook_offset, g_hook_match, g_hook_skipped);
+  fclose(f);
+}
+
+__declspec(dllexport) int __cdecl CyclesRxGetHookStats(int *installed, long *skipped,
+                                                       unsigned int *offset)
+{
+  if (installed) {
+    *installed = g_hook_release;
+  }
+  if (skipped) {
+    *skipped = g_hook_skipped;
+  }
+  if (offset) {
+    *offset = (unsigned int)g_hook_offset;
+  }
+  return 0;
+}
 
 static void *rx_alloc_near(void *target, size_t size)
 {
@@ -149,21 +198,76 @@ static int rx_release_hook(void *p)
       rx_log(1, "release(): пропущен мусорный указатель 0x%llX (всего %ld)",
              (unsigned long long)v, g_hook_skipped);
     }
+    if (g_hook_skipped <= 8 || (g_hook_skipped & 0xFF) == 0) {
+      rx_status_write();
+    }
     return 0;
   }
   return g_release_tramp ? g_release_tramp(p) : 0;
 }
 
+/* Поиск release() в .text драйвера по отпечатку. Возвращает указатель на
+ * первое совпадение и число совпадений; смещение считается от базы модуля. */
+static unsigned char *rx_scan_release(void *dll, int *hits)
+{
+  unsigned char *base = (unsigned char *)dll;
+  *hits = 0;
+  IMAGE_DOS_HEADER *dos = (IMAGE_DOS_HEADER *)base;
+  if (dos->e_magic != IMAGE_DOS_SIGNATURE) {
+    return NULL;
+  }
+  IMAGE_NT_HEADERS64 *nt = (IMAGE_NT_HEADERS64 *)(base + dos->e_lfanew);
+  if (nt->Signature != IMAGE_NT_SIGNATURE) {
+    return NULL;
+  }
+  IMAGE_SECTION_HEADER *sec = IMAGE_FIRST_SECTION(nt);
+  unsigned char *found = NULL;
+  for (unsigned i = 0; i < nt->FileHeader.NumberOfSections; i++) {
+    if (memcmp(sec[i].Name, ".text", 5) != 0) {
+      continue;
+    }
+    unsigned char *p = base + sec[i].VirtualAddress;
+    const size_t sz = sec[i].Misc.VirtualSize;
+    if (sz < sizeof(g_release_fp)) {
+      continue;
+    }
+    for (size_t k = 0; k + sizeof(g_release_fp) <= sz; k++) {
+      if (p[k] != g_release_fp[0]) {
+        continue;
+      }
+      if (memcmp(p + k, g_release_fp, sizeof(g_release_fp)) != 0) {
+        continue;
+      }
+      (*hits)++;
+      if (!found) {
+        found = p + k;
+      }
+    }
+  }
+  return found;
+}
+
 static void rx_install_release_hook(void *dll)
 {
-  const DWORD64 base = (DWORD64)(ULONG_PTR)dll;
-  unsigned char *fn = (unsigned char *)(ULONG_PTR)(base + 0x3A8D60);
-  const unsigned char want[5] = {0x48, 0x89, 0x5C, 0x24, 0x08};
-  if (memcmp(fn, want, sizeof(want)) != 0) {
-    rx_log(0, "хук release(): сигнатура не совпала (%02X %02X %02X %02X %02X), пропускаю",
-           fn[0], fn[1], fn[2], fn[3], fn[4]);
+  int hits = 0;
+  unsigned char *fn = rx_scan_release(dll, &hits);
+  if (!fn) {
+    g_hook_match = "missing";
+    rx_log(0, "хук release(): отпечаток не найден в .text (другая сборка драйвера?), "
+              "хук не ставится");
+    rx_status_write();
     return;
   }
+  if (hits != 1) {
+    g_hook_match = "ambiguous";
+    rx_log(0, "хук release(): отпечаток найден %d раз вместо одного, хук не ставится", hits);
+    rx_status_write();
+    return;
+  }
+  g_hook_offset = (DWORD)(fn - (unsigned char *)dll);
+  g_hook_match = "scan";
+  rx_log(1, "хук release(): найден по отпечатку +0x%lX", (unsigned long)g_hook_offset);
+
   unsigned char *page = (unsigned char *)rx_alloc_near(fn, 0x1000);
   if (!page) {
     rx_log(0, "хук release(): не удалось выделить страницу рядом с драйвером");
@@ -186,16 +290,22 @@ static void rx_install_release_hook(void *dll)
 
   DWORD old = 0;
   if (!VirtualProtect(fn, 16, PAGE_EXECUTE_READWRITE, &old)) {
+    g_hook_match = "protect";
     rx_log(0, "хук release(): VirtualProtect не удался (%lu)", (unsigned long)GetLastError());
+    rx_status_write();
     return;
   }
   const DWORD64 rel = (DWORD64)(page) - ((DWORD64)(ULONG_PTR)fn + 5);
+  memcpy(g_hook_orig, fn, 5);
+  g_hook_fn = fn;
   fn[0] = 0xE9;
   *(DWORD *)(fn + 1) = (DWORD)rel;
   VirtualProtect(fn, 16, old, &old);
   FlushInstructionCache(GetCurrentProcess(), fn, 16);
   g_hook_release = 1;
-  rx_log(1, "хук release(): установлен (fn=0x%p, шлюз=0x%p)", (void *)fn, (void *)page);
+  rx_status_write();
+  rx_log(1, "хук release(): установлен (+0x%lX, fn=0x%p, шлюз=0x%p)",
+         (unsigned long)g_hook_offset, (void *)fn, (void *)page);
 }
 
 /* ------------------------------------------------------------ VEH-логгер
@@ -310,6 +420,7 @@ static LONG CALLBACK rx_veh(PEXCEPTION_POINTERS ep)
  * размере блока результат один и тот же, поэтому считаем на CPU.
  * n = sort_buckets (десятки-сотни int), цена — две синхронные копии.
  */
+#ifdef CYCLESRX_ENABLE_EMU
 static int rx_emu_prefix_sum(hipStream_t s, void **params)
 {
   typedef int (*fn_sync)(hipStream_t);
@@ -363,6 +474,8 @@ static int rx_emu_prefix_sum(hipStream_t s, void **params)
   fs(s);
   return r;
 }
+#endif /* CYCLESRX_ENABLE_EMU: по умолчанию выключено — эксперимент не подтвердил
+          * пользу (24 запуска с эмуляцией: 9 успехов, 15 падений, см. docs/plans). */
 static int g_launch_api; /* 0 = hipModuleLaunchKernel, 1 = hipExtModuleLaunchKernel, 2 = hipHccModuleLaunchKernel */
 static char g_runtime_path[MAX_PATH];
 static hipStream_t g_shared_stream;
@@ -449,6 +562,73 @@ static FARPROC rx_sym(const char *name)
   return g_api.dll ? GetProcAddress(g_api.dll, name) : NULL;
 }
 
+/* ------------------------------------------------------------ загрузка рантайма
+ * Шим может называться amdhip64.dll (standalone-сборка) или amdhip64_6.dll
+ * (Blender). В первом случае LoadLibraryA("amdhip64.dll") вернул бы сам шим,
+ * и каждый форвардер ушёл бы в рекурсию — поэтому системный файл грузится
+ * только по абсолютному пути (или явно через CYCLESRX_HIP_RUNTIME).
+ */
+static char g_self_path[MAX_PATH];
+static HMODULE g_self_mod;
+
+static void rx_init_self(void)
+{
+  HMODULE hm = NULL;
+  /* GET_MODULE_HANDLE_EX_FLAG_PIN: hipew на выходе делает FreeLibrary(шим),
+   * после чего драйвер ещё доигрывает teardown и зовёт release(). Если шим к
+   * этому моменту выгружен, патч прыгает в освобождённую память (AV на
+   * выходе после успешного рендера). Закрепляем модуль на весь процесс. */
+  if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
+                             GET_MODULE_HANDLE_EX_FLAG_PIN,
+                         (LPCSTR)(const void *)&rx_init_self, &hm) &&
+      hm) {
+    g_self_mod = hm;
+    GetModuleFileNameA(hm, g_self_path, sizeof(g_self_path));
+  }
+}
+
+static int rx_is_self(HMODULE hm)
+{
+  return hm && g_self_mod && hm == g_self_mod;
+}
+
+static HMODULE rx_load_system_driver(void)
+{
+  char path[MAX_PATH];
+  UINT n = GetSystemDirectoryA(path, sizeof(path));
+  if (n > 0 && n < sizeof(path)) {
+    strncat(path, "\\amdhip64.dll", sizeof(path) - strlen(path) - 1);
+    if (GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES) {
+      HMODULE hm = LoadLibraryExA(path, NULL, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR |
+                                                 LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
+      if (rx_is_self(hm)) {
+        FreeLibrary(hm);
+        hm = NULL;
+      }
+      if (hm) {
+        rx_log(1, "рантайм: %s", path);
+        return hm;
+      }
+      rx_log(0, "LoadLibraryEx(%s) не удался (%lu)", path, (unsigned long)GetLastError());
+    }
+    else {
+      rx_log(0, "нет файла %s", path);
+    }
+  }
+
+  HMODULE hm = LoadLibraryExA("amdhip64.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
+  if (rx_is_self(hm)) {
+    FreeLibrary(hm);
+    hm = NULL;
+  }
+  if (hm) {
+    char real[MAX_PATH] = {0};
+    GetModuleFileNameA(hm, real, sizeof(real));
+    rx_log(1, "рантайм: %s (через LOAD_LIBRARY_SEARCH_SYSTEM32)", real);
+  }
+  return hm;
+}
+
 static BOOL CALLBACK rx_init_once(PINIT_ONCE once, PVOID param, PVOID *ctx)
 {
   (void)once;
@@ -456,6 +636,7 @@ static BOOL CALLBACK rx_init_once(PINIT_ONCE once, PVOID param, PVOID *ctx)
   (void)ctx;
 
   g_compat = rx_env_int("CYCLESRX_HIP_COMPAT", 1);
+  rx_init_self();
   g_serialize = rx_env_int("CYCLESRX_HIP_SERIALIZE", 0);
   g_log_level = rx_env_int("CYCLESRX_HIP_LOG", 1);
   g_cc_spoof = rx_env_int("CYCLESRX_HIP_CC_SPOOF", 1);
@@ -504,7 +685,12 @@ static BOOL CALLBACK rx_init_once(PINIT_ONCE once, PVOID param, PVOID *ctx)
     char *slash = strrchr(dir, '\\');
     if (slash) {
       *slash = 0;
-      AddDllDirectory(dir); /* для LOAD_LIBRARY_SEARCH_USER_DIRS */
+      /* AddDllDirectory принимает только wide-строку; раньше сюда шёл char*,
+       * и вызов молча не работал (C4133). */
+      wchar_t wdir[MAX_PATH];
+      if (MultiByteToWideChar(CP_ACP, 0, dir, -1, wdir, MAX_PATH) > 0) {
+        AddDllDirectory(wdir);
+      }
     }
     g_api.dll = LoadLibraryExA(g_runtime_path, NULL,
                                LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR |
@@ -520,15 +706,7 @@ static BOOL CALLBACK rx_init_once(PINIT_ONCE once, PVOID param, PVOID *ctx)
            (void *)g_api.dll);
   }
   if (!g_api.dll) {
-    g_api.dll = LoadLibraryA("amdhip64.dll");
-  }
-  if (!g_api.dll) {
-    char path[MAX_PATH];
-    UINT n = GetSystemDirectoryA(path, sizeof(path));
-    if (n > 0 && n < sizeof(path)) {
-      strncat(path, "\\amdhip64.dll", sizeof(path) - strlen(path) - 1);
-      g_api.dll = LoadLibraryA(path);
-    }
+    g_api.dll = rx_load_system_driver();
   }
   if (!g_api.dll) {
     rx_log(0, "FATAL: не удалось загрузить драйверный amdhip64.dll (%lu)", (unsigned long)GetLastError());
@@ -537,6 +715,10 @@ static BOOL CALLBACK rx_init_once(PINIT_ONCE once, PVOID param, PVOID *ctx)
 
   if (g_want_hook_release) {
     rx_install_release_hook(g_api.dll);
+  }
+  else {
+    g_hook_match = "disabled";
+    rx_status_write();
   }
 
   g_api.get_props5 = (int (*)(void *, int))rx_sym("hipGetDeviceProperties");
@@ -1356,6 +1538,7 @@ RX_EXPORT int hipModuleLaunchKernel(hipFunction_t f, unsigned int gx, unsigned i
   }
   int r;
   const char *nm = rx_fn_lookup((void *)f);
+#ifdef CYCLESRX_ENABLE_EMU
   if (g_emu_prefix && nm && strcmp(nm, "kernel_gpu_prefix_sum") == 0 && params && !extra) {
     /* Точная эмуляция на CPU: ядро не запускаем, драйвер не трогаем. */
     const int er = rx_emu_prefix_sum(s, params);
@@ -1369,6 +1552,7 @@ RX_EXPORT int hipModuleLaunchKernel(hipFunction_t f, unsigned int gx, unsigned i
     }
     rx_log(0, "эмуляция %s не удалась (%d), запускаем на GPU", nm, er);
   }
+#endif
   r = rx_launch_impl(f, gx, gy, gz, bx, by, bz, shared, s, params, extra);
   if (locked) {
     LeaveCriticalSection(&g_serial_cs);
@@ -1478,4 +1662,33 @@ RX_EXPORT int hipModuleLoadData(hipModule_t *m, const void *image)
            (unsigned char)magic[1], (unsigned char)magic[2], (unsigned char)magic[3]);
   }
   return r;
+}
+
+/* ------------------------------------------------------------------ DllMain
+ * При выгрузке шима восстанавливаем исходные байты release(): иначе патч
+ * остаётся в драйвере, а шлюз прыгает в уже освобождённый код шима — процесс
+ * падает на выходе (наблюдалось: AV по execute после успешного рендера,
+ * blender.crash.txt: Exception Address в шлюзе, модуля нет).
+ *
+ * Только VirtualQuery/VirtualProtect/memcpy — никакого файлового ввода-вывода
+ * под loader lock.
+ */
+BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID reserved)
+{
+  (void)inst;
+  (void)reserved;
+  if (reason == DLL_PROCESS_DETACH && g_hook_fn) {
+    MEMORY_BASIC_INFORMATION mbi;
+    if (VirtualQuery(g_hook_fn, &mbi, sizeof(mbi)) && mbi.State == MEM_COMMIT &&
+        !(mbi.Protect & PAGE_NOACCESS)) {
+      DWORD old = 0;
+      if (VirtualProtect(g_hook_fn, 5, PAGE_EXECUTE_READWRITE, &old)) {
+        memcpy(g_hook_fn, g_hook_orig, 5);
+        VirtualProtect(g_hook_fn, 5, old, &old);
+        FlushInstructionCache(GetCurrentProcess(), g_hook_fn, 5);
+      }
+    }
+    g_hook_fn = NULL;
+  }
+  return TRUE;
 }

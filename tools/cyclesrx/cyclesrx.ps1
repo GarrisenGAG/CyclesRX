@@ -19,7 +19,8 @@ param(
     [switch]$NoVerify,
     [int]$VerifyAttempts = 4,
     [string]$FilesDir,
-    [switch]$Elevated
+    [switch]$Elevated,
+    [switch]$Force
 )
 
 $ErrorActionPreference = 'Stop'
@@ -187,6 +188,7 @@ function Invoke-Elevated {
     if ($Revert) { $argList += '-Revert' }
     if ($PSBoundParameters.ContainsKey('VerifyAttempts')) { $argList += @('-VerifyAttempts', $VerifyAttempts) }
     if ($FilesDir) { $argList += @('-FilesDir', "`"$FilesDir`"") }
+    if ($Force) { $argList += '-Force' }
     Write-Info 'нужны права администратора — запрашиваю повышение...'
     $proc = Start-Process -FilePath 'powershell.exe' -ArgumentList $argList -Verb RunAs -Wait -PassThru
     exit $proc.ExitCode
@@ -196,7 +198,8 @@ function Invoke-Elevated {
 
 function Read-Manifest($root) {
     $path = Join-Path $root "$Marker\manifest.json"
-    if (Test-Path $path) { return (Get-Content -Raw -Path $path | ConvertFrom-Json) }
+    # манифест пишется UTF-8 без BOM — читаем так же, иначе кириллица в путях портится
+    if (Test-Path $path) { return (Get-Content -Raw -Path $path -Encoding UTF8 | ConvertFrom-Json) }
     return $null
 }
 
@@ -212,6 +215,144 @@ function Write-Manifest($root, $data) {
 function Get-FileHashSafe($path) {
     if (Test-Path $path) { return (Get-FileHash -Path $path -Algorithm SHA256).Hash }
     return $null
+}
+
+# ---------------------------------------------------------------- статус хука
+# Шим (hip_shim/shim.c) пишет статус установки хука в %TEMP%\cyclesrx-hook.status:
+#   installed=1 offset=0x3A8D60 match=scan skipped=0
+#   installed=0 offset=0x0 match=missing skipped=0
+# Формат — одна строка key=value; файл перезаписывается при установке хука и
+# при пропусках release().
+
+function Get-HookStatusPath {
+    return (Join-Path $env:TEMP 'cyclesrx-hook.status')
+}
+
+function Read-HookStatus {
+    $path = Get-HookStatusPath
+    if (-not (Test-Path $path)) { return $null }
+    try { $text = Get-Content -Raw -Path $path -ErrorAction Stop } catch { return $null }
+    if (-not $text) { return $null }
+
+    $status = [pscustomobject]@{ installed = $null; offset = ''; match = ''; skipped = 0 }
+    foreach ($m in [regex]::Matches($text, '([A-Za-z_]+)=(\S+)')) {
+        $key = $m.Groups[1].Value
+        $val = $m.Groups[2].Value
+        switch ($key) {
+            'installed' { $n = 0; if ([int]::TryParse($val, [ref]$n)) { $status.installed = $n } }
+            'offset'    { $status.offset = $val }
+            'match'     { $status.match = $val }
+            'skipped'   { $n = 0; if ([int]::TryParse($val, [ref]$n)) { $status.skipped = $n } }
+        }
+    }
+    # без installed строка бесполезна — считаем, что статуса нет
+    if ($null -eq $status.installed) { return $null }
+    return $status
+}
+
+function Set-ManifestHook($root, $hook) {
+    $manifest = Read-Manifest $root
+    if (-not $manifest) { return }
+    if ($manifest.PSObject.Properties.Name -contains 'hook') { $manifest.hook = $hook }
+    else { $manifest | Add-Member -NotePropertyName hook -NotePropertyValue $hook }
+    Write-Manifest $root $manifest
+}
+
+function Get-DriverVersion {
+    $dll = Join-Path $env:SystemRoot 'System32\amdhip64.dll'
+    try { return (Get-Item -LiteralPath $dll -ErrorAction Stop).VersionInfo.FileVersion } catch { return '?' }
+}
+
+function Write-HookWarning($match) {
+    if (-not $match) { $match = 'none' }
+    $driverVer = Get-DriverVersion
+    Write-Err2 ("ВНИМАНИЕ: драйвер AMD не поддерживается обходом падений (match={0})." -f $match)
+    Write-Err2 'Рендер установлен, но может падать в ~50 % запусков.'
+    Write-Err2 'Варианты: 1) откатить драйвер на 31.0.21925.1001 (amdhip64.dll 10.0.3584.0);'
+    Write-Err2 '          2) прислать версию драйвера разработчику.'
+    Write-Err2 ("ваша версия драйвера: {0}" -f $driverVer)
+}
+
+# ------------------------------------------------------------------ мета ядра
+# build_kernel.py кладёт рядом с ядром <out>.meta.json, package.py поставляет
+# его как files\kernel_gfx803.meta.json. Версия в нём — FileVersion blender.exe,
+# то есть тот же источник, что у Get-BlenderVersion, поэтому строки совпадают.
+
+function Get-VersionParts($text) {
+    if (-not $text) { return $null }
+    $m = [regex]::Match([string]$text, '(\d+)\.(\d+)(?:\.(\d+))?')
+    if (-not $m.Success) { return $null }
+    $patch = 0
+    if ($m.Groups[3].Success) { $patch = [int]$m.Groups[3].Value }
+    return [pscustomobject]@{
+        Major = [int]$m.Groups[1].Value
+        Minor = [int]$m.Groups[2].Value
+        Patch = $patch
+    }
+}
+
+# true — ставим, false — отказ (major/minor не совпали, а -Force не задан)
+function Test-KernelMeta($filesDir, $blenderVer, $exePath) {
+    $metaPath = Join-Path $filesDir 'kernel_gfx803.meta.json'
+    if (-not (Test-Path $metaPath)) {
+        Write-Warn2 'рядом с ядром нет kernel_gfx803.meta.json — версию Blender не проверяю, продолжаю.'
+        return $true
+    }
+
+    $meta = $null
+    try {
+        $meta = Get-Content -Raw -Path $metaPath -Encoding UTF8 | ConvertFrom-Json
+    } catch {
+        Write-Warn2 'не удалось разобрать kernel_gfx803.meta.json — версию Blender не проверяю, продолжаю.'
+        return $true
+    }
+
+    $kernelVer = ''
+    if ($meta -and ($meta.PSObject.Properties.Name -contains 'blender_version')) {
+        $kernelVer = [string]$meta.blender_version
+    }
+    $kernelParts = Get-VersionParts $kernelVer
+    $targetParts = Get-VersionParts $blenderVer
+    if (-not $kernelParts -or -not $targetParts) {
+        Write-Warn2 ("в метаданных ядра версия '{0}', у Blender '{1}' — сравнить не могу, продолжаю." -f $kernelVer, $blenderVer)
+        return $true
+    }
+
+    if ($kernelParts.Major -ne $targetParts.Major -or $kernelParts.Minor -ne $targetParts.Minor) {
+        Write-Err2 ("ядро собрано для {0}, у вас {1}; пересоберите: python build_kernel.py --blender `"{2}`" (~8 мин)" -f $kernelVer, $blenderVer, (Split-Path -Parent $exePath))
+        if (-not $Force) {
+            Write-Err2 'установка отменена; если ядро точно подходит — повторите с -Force.'
+            return $false
+        }
+        Write-Warn2 'версии не совпали, но задан -Force — продолжаю (структуры KernelGlobals могут разойтись).'
+        return $true
+    }
+
+    if ($kernelParts.Patch -ne $targetParts.Patch) {
+        Write-Warn2 ("ядро собрано для {0}, у вас {1} — отличается только patch-уровень, продолжаю (проверит пробный рендер)." -f $kernelVer, $blenderVer)
+        return $true
+    }
+
+    # Точная привязка: FileVersion у 5.3.0 и 5.3.1 одинаковая («5.3»), а Steam
+    # подменяет blender.exe молча. Хеш ловит такую подмену.
+    $metaHash = ''
+    if ($meta.PSObject.Properties.Name -contains 'blender_exe_sha256') {
+        $metaHash = [string]$meta.blender_exe_sha256
+    }
+    if ($metaHash) {
+        try {
+            $exeHash = (Get-FileHash -Path $exePath -Algorithm SHA256).Hash.ToLower()
+        } catch {
+            $exeHash = ''
+        }
+        if ($exeHash -and ($exeHash -ne $metaHash.ToLower())) {
+            Write-Warn2 ("blender.exe изменён после сборки ядра (похоже, Steam обновил Blender): {0}… против {1}… — если рендер даст артефакты, пересоберите ядро." -f $exeHash.Substring(0, 8), $metaHash.Substring(0, 8))
+            return $true
+        }
+    }
+
+    Write-Info ("ядро собрано для этой версии Blender ({0})." -f $kernelVer)
+    return $true
 }
 
 # ------------------------------------------------------------------ установка
@@ -244,6 +385,9 @@ function Invoke-Install($exePath) {
     Write-Info "версия:       $blenderVer (каталог $($layout.Version))"
     Write-Info "циклы:        $($layout.Cycles)"
     Write-Info "исходники:    $(if ($layout.HasSrc) { 'есть (нужны только для пересборки ядра)' } else { 'нет' })"
+
+    # ядро привязано к версии Blender: чужая major/minor — отказ, patch — предупреждение
+    if (-not (Test-KernelMeta $files $blenderVer $exePath)) { return 2 }
 
     if (-not $layout.HasHip) {
         Write-Warn2 'в lib нет ни одного kernel_gfx*.fatbin.zst — похоже, это не сборка Cycles с HIP; ставим всё равно.'
@@ -279,6 +423,7 @@ function Invoke-Install($exePath) {
         $manifest = [pscustomobject]@{
             created   = (Get-Date).ToString('s')
             installed = ''
+            hook      = ''
             blender   = $exePath
             version   = $blenderVer
             backupDir = (Join-Path $Marker 'backup')
@@ -338,6 +483,10 @@ function Invoke-Verify($exePath) {
         return 0
     }
 
+    # статус хука от прошлых запусков не должен выдаваться за текущий
+    $statusPath = Get-HookStatusPath
+    if (Test-Path $statusPath) { Remove-Item -LiteralPath $statusPath -Force -ErrorAction SilentlyContinue }
+
     $tempOut = Join-Path $env:TEMP 'cyclesrx_verify.png'
     $log = Join-Path $env:TEMP 'cyclesrx_verify.log'
     $ok = 0
@@ -373,6 +522,16 @@ function Invoke-Verify($exePath) {
     }
 
     Write-Host ''
+
+    # Хук — единственный обход падений драйвера; если он не встал, установка
+    # остаётся (файлы валидны), но честно предупреждаем и пишем hook=off.
+    $hookStatus = Read-HookStatus
+    if ($hookStatus) {
+        if ($hookStatus.installed -eq 1) { $hookState = 'on' } else { $hookState = 'off' }
+        Set-ManifestHook (Split-Path -Parent $exePath) $hookState
+        if ($hookStatus.installed -eq 0) { Write-HookWarning $hookStatus.match }
+    }
+
     if ($ok -gt 0) {
         Write-Info "проверка пройдена: рендер на GPU отработал (успех с попытки $i из $VerifyAttempts)."
         if ($crash -gt 0) {

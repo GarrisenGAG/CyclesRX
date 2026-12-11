@@ -7,6 +7,10 @@
 
   python package.py                      # взять собранные артефакты из проекта
   python package.py --kernel path.zst --shim path.dll --out dist
+
+Если рядом с ядром лежит <kernel>.meta.json (его пишет build_kernel.py), он
+поставляется как files/kernel_gfx803.meta.json — по нему установщик проверяет,
+что ядро собрано для установленной версии Blender (docs/12 §8).
 """
 
 import argparse
@@ -76,13 +80,19 @@ README = """CyclesRX — Cycles на старых Radeon (gfx803 / Polaris) в B
     blur, subdivision, shadow catcher, light tree — всё штатное, отдельных
     настроек не требуется.
 
-Ограничение драйвера (важно)
+Ограничение драйвера и обход
 ---------------------------
-Драйверный HIP 5.7 на gfx803 примерно в половине запусков падает внутри
-amdhip64.dll (гонка в completion-пути). Это баг драйвера, а не Cycles.
-  * фоновый рендер: используйте Render-Retry.cmd — он повторяет процесс,
-    пока не появится файл (падения всегда ранние, работа почти не теряется);
-  * интерактивно: при падении просто запустите Blender заново;
+Драйверный HIP 5.7 на gfx803 падает внутри amdhip64.dll примерно в половине
+запусков (баг драйвера, а не Cycles). Шим обходит это: подменяет в памяти
+драйвера функцию release() и пропускает вызов для заведомо испорченного
+указателя. Функция ищется по отпечатку, поэтому на проверенной сборке
+драйвера (amdhip64.dll 10.0.3584.0) обход включается сам.
+  * другая версия драйвера — установщик предупредит, рендер может падать;
+    тогда используйте Render-Retry.cmd (повтор процесса, пока не появится файл);
+  * статус обхода: %TEMP%\\cyclesrx-hook.status (installed/match/skipped);
+  * побочный эффект обхода: пропущенный release() не освобождает объект
+    драйвера — на длинном рендере это ~44 МБ/ч (замерено на 8-часовом соаке:
+    +378 МБ; контроль на CPU — 0). Для 1–2-часового рендера это +50–100 МБ;
   * проверка текущего состояния: Install-CyclesRX.cmd -DryRun.
 
 Диагностика
@@ -127,6 +137,16 @@ def main(argv=None):
             missing.append(src)
             continue
         shutil.copy2(src, os.path.join(files_dir, dst))
+
+    # Метаданные ядра (docs/12 §8). Их отсутствие — предупреждение, а не ошибка:
+    # комплект без меты ставится, но установщик не сможет сверить версию Blender.
+    if os.path.isfile(args.kernel):
+        meta_src = args.kernel + ".meta.json"
+        if os.path.isfile(meta_src):
+            shutil.copy2(meta_src, os.path.join(files_dir, "kernel_gfx803.meta.json"))
+        else:
+            sys.stderr.write("предупреждение: нет метаданных ядра %s — комплект соберётся "
+                             "без проверки версии Blender\n" % meta_src)
 
     with open(os.path.join(dist, "README.txt"), "w", encoding="utf-8-sig", newline="\r\n") as f:
         f.write(README)

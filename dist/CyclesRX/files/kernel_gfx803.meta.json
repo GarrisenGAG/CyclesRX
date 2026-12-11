@@ -1,0 +1,11 @@
+{
+  "schema": 1,
+  "blender_version": "5.3",
+  "blender_dir": "5.3",
+  "arch": "gfx803",
+  "built": "2026-12-09T12:20:28+03:00",
+  "toolchain": "hipcc+clang17",
+  "source_files": 311,
+  "source_bytes": 3065193,
+  "blender_exe_sha256": "ec3f3c8b219a91de7bd6afe48d2e5dd46ce2b4e39d057b9ce6a39ba6a2df6820"
+}

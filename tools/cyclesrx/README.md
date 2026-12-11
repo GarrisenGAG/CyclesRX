@@ -17,9 +17,13 @@
 | `viewport_check.py` | GUI-проверка вьюпорта (Rendered + скриншот + выход) |
 | `Render-Retry.cmd` / `render_retry.ps1` | фоновый рендер .blend с повторами (принудительно Cycles + GPU, обход гонки драйвера) |
 | `force_gpu.py` | переводит сцену на Cycles + HIP-устройство (используется `Render-Retry.cmd`) |
-| `test_stability.sh` | статистика падений драйвера: N запусков подряд |
+| `test_stability.sh` | статистика падений драйвера: N запусков подряд (`--json` — машинная сводка) |
+| `soak_gui.py` | длинная GUI-сессия: периодические рендеры + память процесса, 8 ч (нужен рабочий WGL) |
+| `soak_headless.py` | то же без GUI: один процесс Blender, рендер каждые N минут, CSV + дрейф памяти + `skipped` |
+| `soak_leak.ps1` | длинный рендер + замер роста памяти и счётчика пропущенных `release()` |
+| `diag/collect_gpu_hang.ps1` | диагностика подвисаний/TDR: журналы, драйвер, TDR-реестр, дампы, логи, `.blend` в zip |
 | `verify_features_gpu.sh` | прогон сцены-комбайна на GPU с повторами |
-| `build_kernel.py` | сборка ядра gfx803 из `...\cycles\source` установленного Blender |
+| `build_kernel.py` | сборка ядра gfx803 из `...\cycles\source` установленного Blender; пишет `<out>.meta.json` (версия + sha256 `blender.exe`), `--meta-only` обновляет мету без пересборки |
 | `package.py` | сборка `dist\CyclesRX` (установщик + артефакты) |
 | `hip_shim/` | исходники шима: `gen_shim.py`, `shim.c`, `props5_tu.c`, `props6_tu.c`, `build_shim.bat` |
 
@@ -62,10 +66,13 @@ python tools/cyclesrx/package.py --kernel build/tmp/kernel_gfx803.fatbin.zst
 | `CYCLESRX_HIP_SYNC_LAUNCH` | 0 | синхронизация после каждого запуска ядра (диагностика lifetime аргументов) |
 | `CYCLESRX_HIP_WARM_KERNELS` | 0 | трогать метаданные каждой функции (`hipFuncGetAttribute` + occupancy) сразу после `hipModuleGetFunction` |
 | `CYCLESRX_HIP_WARM_PREFIX` | 0 | «прогреть» `kernel_gpu_prefix_sum` сразу при получении функции (запуск `n=0`, безопасно: тело ядра под `if (num_values >= local_size)`) — проверка гипотезы H6 |
-| `CYCLESRX_HIP_HOOK_RELEASE` | 1 | подменять в памяти драйвера `release()` (amdhip64+0x3A8D60), чтобы пропускать `release()` для заведомо мусорного указателя — это и есть обход падений (см. docs/11 §12.8); `0` — выключить |
+| `CYCLESRX_HIP_HOOK_RELEASE` | 1 | подменять в памяти драйвера `release()`, чтобы пропускать `release()` для заведомо мусорного указателя — это и есть обход падений (см. docs/11 §13.8); `0` — выключить. Функция ищется **по отпечатку** (48 байт в `.text`), а не по жёсткому смещению: на проверенной сборке находится `+0x3A8D60`, на другой — хук не ставится, и в `%TEMP%\cyclesrx-hook.status` пишется `installed=0 match=missing|ambiguous` |
 | `CYCLESRX_HIP_VEH` | 0 | vectored exception handler: при AV внутри драйвера пишет регистры и стек, развёрнутый по `.pdata`, в `%TEMP%\cyclesrx-veh.log` |
-| `CYCLESRX_HIP_EMU_PREFIX` | 0 | считать `kernel_gpu_prefix_sum` на CPU (точная эмуляция; эксперимент, по умолчанию выключено) |
+| `CYCLESRX_HIP_EMU_PREFIX` | — | **удалено из поставки**: эмуляция `kernel_gpu_prefix_sum` на CPU не убирает падения (24 запуска: 9 успехов / 15 падений) и компилируется только с `-DCYCLESRX_ENABLE_EMU` для диагностики |
 | `CYCLESRX_HIP_RUNTIME` | — | путь к другому `amdhip64.dll` (тестирование иного рантайма без правки системы) |
+
+Статус хука: `%TEMP%\cyclesrx-hook.status` — одна строка `installed=… offset=… match=… skipped=…`;
+её читает установщик (предупреждение) и соак утечки (`soak_leak.ps1`).
 
 > ⚠️ Не кладите чужие `amdhip64_*.dll` в `PATH`: Blender 5.3 перебирает имена
 > `amdhip64_6.dll` → `amdhip64_7.dll` и, найдя, например, рантайм HIP 7.2,
@@ -74,6 +81,11 @@ python tools/cyclesrx/package.py --kernel build/tmp/kernel_gfx803.fatbin.zst
 Настройки процесса — только через окружение: шим не читает файлов.
 
 ## Грабли (проверено на практике)
+
+- **Standalone собирается как HIP6-клиент** (`-DCYCLESRX_HIP_SDK_5=OFF`, это делает
+  `work/build-hip.bat`) и грузит `amdhip64_6.dll` — тот же шим, что и Blender.
+  Шим сам находит системный `amdhip64.dll` по абсолютному пути, поэтому класть
+  его под именем `amdhip64.dll` не нужно (иначе была бы рекурсия).
 
 - **Ядро должно быть собрано из `source/` того Blender, в который ставится.** Другая
   минорная версия = другой ABI `KernelGlobals`; ядро либо не загрузится, либо даст
@@ -86,5 +98,6 @@ python tools/cyclesrx/package.py --kernel build/tmp/kernel_gfx803.fatbin.zst
   парсер; `.cmd` держать ASCII-only.
 - **Линковщик из тулчейна не принимает forwarders в `.def`** — форвардеры
   генерируются на C (`gen/shim_forward.c`).
-- **Драйвер gfx803 падает ~50 % запусков** — это не регрессия: см. `docs/09` §4.6.
-  Для фона использовать `Render-Retry.cmd`, для замеров — серии с повторами.
+- **Драйвер gfx803 падает ~50 % запусков** — это не регрессия: шим обходит это
+  хуком `release()` (поиск по отпечатку, статус в `%TEMP%\cyclesrx-hook.status`).
+  На чужой сборке драйвера хук не встаёт — тогда `Render-Retry.cmd`.
