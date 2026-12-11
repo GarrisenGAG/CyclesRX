@@ -1,0 +1,200 @@
+00:01.453  cycles           | WARNING CUEW initialization failed: Error opening the library
+CYCLESRX_SOAK: старт: device=AMD Radeon RX 580 2048SP, 640x400, 16 spp, интервал 5.0 мин, длительность 480.0 мин
+CYCLESRX_SOAK: CSV: C:\Users\gxcea\Projects\Clang\CyclesRx\bench\soak8h\soak_headless.csv
+00:07.297  render           | Saved: 'C:\Users\gxcea\Projects\Clang\CyclesRx\bench\soak8h\soak_0001.png'
+CYCLESRX_SOAK: рендер 1: ok, 5.8 c, private=2030.9 МБ
+05:05.641  render           | Saved: 'C:\Users\gxcea\Projects\Clang\CyclesRx\bench\soak8h\soak_0002.png'
+CYCLESRX_SOAK: рендер 2: ok, 4.1 c, private=2323.3 МБ
+10:06.000  render           | Saved: 'C:\Users\gxcea\Projects\Clang\CyclesRx\bench\soak8h\soak_0003.png'
+CYCLESRX_SOAK: рендер 3: ok, 4.5 c, private=2328.5 МБ
+15:06.016  render           | Saved: 'C:\Users\gxcea\Projects\Clang\CyclesRx\bench\soak8h\soak_0004.png'
+CYCLESRX_SOAK: рендер 4: ok, 4.5 c, private=2331.5 МБ
+20:05.359  render           | Saved: 'C:\Users\gxcea\Projects\Clang\CyclesRx\bench\soak8h\soak_0005.png'
+CYCLESRX_SOAK: рендер 5: ok, 3.8 c, private=2335.3 МБ
+25:06.000  render           | Saved: 'C:\Users\gxcea\Projects\Clang\CyclesRx\bench\soak8h\soak_0006.png'
+CYCLESRX_SOAK: рендер 6: ok, 4.5 c, private=2339.7 МБ
+30:05.312  render           | Saved: 'C:\Users\gxcea\Projects\Clang\CyclesRx\bench\soak8h\soak_0007.png'
+CYCLESRX_SOAK: рендер 7: ok, 3.8 c, private=2343.7 МБ
+35:05.344  render           | Saved: 'C:\Users\gxcea\Projects\Clang\CyclesRx\bench\soak8h\soak_0008.png'
+CYCLESRX_SOAK: рендер 8: ok, 3.8 c, private=2347.9 МБ
+40:05.328  render           | Saved: 'C:\Users\gxcea\Projects\Clang\CyclesRx\bench\soak8h\soak_0009.png'
+CYCLESRX_SOAK: рендер 9: ok, 3.8 c, private=2351.8 МБ
+45:05.328  render           | Saved: 'C:\Users\gxcea\Projects\Clang\CyclesRx\bench\soak8h\soak_0010.png'
+CYCLESRX_SOAK: рендер 10: ok, 3.8 c, private=2354.3 МБ
+50:06.062  render           | Saved: 'C:\Users\gxcea\Projects\Clang\CyclesRx\bench\soak8h\soak_0011.png'
+CYCLESRX_SOAK: рендер 11: ok, 4.5 c, private=2359.8 МБ
+55:05.969  render           | Saved: 'C:\Users\gxcea\Projects\Clang\CyclesRx\bench\soak8h\soak_0012.png'
+CYCLESRX_SOAK: рендер 12: ok, 4.4 c, private=2364.1 МБ
+01:00:05.969  render           | Saved: 'C:\Users\gxcea\Projects\Clang\CyclesRx\bench\soak8h\soak_0013.png'
+CYCLESRX_SOAK: рендер 13: ok, 4.4 c, private=2368.1 МБ
+01:05:05.984  render           | Saved: 'C:\Users\gxcea\Projects\Clang\CyclesRx\bench\soak8h\soak_0014.png'
+CYCLESRX_SOAK: рендер 14: ok, 4.5 c, private=2372.1 МБ
+01:10:05.984  render           | Saved: 'C:\Users\gxcea\Projects\Clang\CyclesRx\bench\soak8h\soak_0015.png'
+CYCLESRX_SOAK: рендер 15: ok, 4.5 c, private=2376.2 МБ
+01:15:05.344  render           | Saved: 'C:\Users\gxcea\Projects\Clang\CyclesRx\bench\soak8h\soak_0016.png'
+CYCLESRX_SOAK: рендер 16: ok, 3.8 c, private=2379.7 МБ
+01:20:05.344  render           | Saved: 'C:\Users\gxcea\Projects\Clang\CyclesRx\bench\soak8h\soak_0017.png'
+CYCLESRX_SOAK: рендер 17: ok, 3.8 c, private=2383.7 МБ
+01:25:06.000  render           | Saved: 'C:\Users\gxcea\Projects\Clang\CyclesRx\bench\soak8h\soak_0018.png'
+CYCLESRX_SOAK: рендер 18: ok, 4.5 c, private=2388.2 МБ
+01:30:05.891  render           | Saved: 'C:\Users\gxcea\Projects\Clang\CyclesRx\bench\soak8h\soak_0019.png'
+CYCLESRX_SOAK: рендер 19: ok, 4.4 c, private=2391.6 МБ
+01:35:05.984  render           | Saved: 'C:\Users\gxcea\Projects\Clang\CyclesRx\bench\soak8h\soak_0020.png'
+CYCLESRX_SOAK: рендер 20: ok, 4.5 c, private=2395.7 МБ
+01:40:06.062  render           | Saved: 'C:\Users\gxcea\Projects\Clang\CyclesRx\bench\soak8h\soak_0021.png'
+CYCLESRX_SOAK: рендер 21: ok, 4.5 c, private=2400.2 МБ
+01:45:05.344  render           | Saved: 'C:\Users\gxcea\Projects\Clang\CyclesRx\bench\soak8h\soak_0022.png'
+CYCLESRX_SOAK: рендер 22: ok, 3.8 c, private=2402.8 МБ
+01:50:06.016  render           | Saved: 'C:\Users\gxcea\Projects\Clang\CyclesRx\bench\soak8h\soak_0023.png'
+CYCLESRX_SOAK: рендер 23: ok, 4.5 c, private=2408.0 МБ
+01:55:05.344  render           | Saved: 'C:\Users\gxcea\Projects\Clang\CyclesRx\bench\soak8h\soak_0024.png'
+CYCLESRX_SOAK: рендер 24: ok, 3.8 c, private=2412.5 МБ
+02:00:05.984  render           | Saved: 'C:\Users\gxcea\Projects\Clang\CyclesRx\bench\soak8h\soak_0025.png'
+CYCLESRX_SOAK: рендер 25: ok, 4.5 c, private=2414.8 МБ
+02:05:06.016  render           | Saved: 'C:\Users\gxcea\Projects\Clang\CyclesRx\bench\soak8h\soak_0026.png'
+CYCLESRX_SOAK: рендер 26: ok, 4.5 c, private=2420.2 МБ
+02:10:05.344  render           | Saved: 'C:\Users\gxcea\Projects\Clang\CyclesRx\bench\soak8h\soak_0027.png'
+CYCLESRX_SOAK: рендер 27: ok, 3.8 c, private=2424.0 МБ
+02:15:05.328  render           | Saved: 'C:\Users\gxcea\Projects\Clang\CyclesRx\bench\soak8h\soak_0028.png'
+CYCLESRX_SOAK: рендер 28: ok, 3.8 c, private=2427.8 МБ
+02:20:05.984  render           | Saved: 'C:\Users\gxcea\Projects\Clang\CyclesRx\bench\soak8h\soak_0029.png'
+CYCLESRX_SOAK: рендер 29: ok, 4.5 c, private=2427.8 МБ
+02:25:05.328  render           | Saved: 'C:\Users\gxcea\Projects\Clang\CyclesRx\bench\soak8h\soak_0030.png'
+CYCLESRX_SOAK: рендер 30: ok, 3.8 c, private=2436.4 МБ
+02:30:06.000  render           | Saved: 'C:\Users\gxcea\Projects\Clang\CyclesRx\bench\soak8h\soak_0031.png'
+CYCLESRX_SOAK: рендер 31: ok, 4.5 c, private=2440.0 МБ
+02:35:06.062  render           | Saved: 'C:\Users\gxcea\Projects\Clang\CyclesRx\bench\soak8h\soak_0032.png'
+CYCLESRX_SOAK: рендер 32: ok, 4.5 c, private=2444.0 МБ
+02:40:05.609  render           | Saved: 'C:\Users\gxcea\Projects\Clang\CyclesRx\bench\soak8h\soak_0033.png'
+CYCLESRX_SOAK: рендер 33: ok, 4.1 c, private=2448.3 МБ
+02:45:05.500  render           | Saved: 'C:\Users\gxcea\Projects\Clang\CyclesRx\bench\soak8h\soak_0034.png'
+CYCLESRX_SOAK: рендер 34: ok, 4.0 c, private=2450.7 МБ
+02:50:05.344  render           | Saved: 'C:\Users\gxcea\Projects\Clang\CyclesRx\bench\soak8h\soak_0035.png'
+CYCLESRX_SOAK: рендер 35: ok, 3.8 c, private=2455.7 МБ
+02:55:05.984  render           | Saved: 'C:\Users\gxcea\Projects\Clang\CyclesRx\bench\soak8h\soak_0036.png'
+CYCLESRX_SOAK: рендер 36: ok, 4.4 c, private=2460.0 МБ
+03:00:05.437  render           | Saved: 'C:\Users\gxcea\Projects\Clang\CyclesRx\bench\soak8h\soak_0037.png'
+CYCLESRX_SOAK: рендер 37: ok, 3.9 c, private=2463.8 МБ
+03:05:06.016  render           | Saved: 'C:\Users\gxcea\Projects\Clang\CyclesRx\bench\soak8h\soak_0038.png'
+CYCLESRX_SOAK: рендер 38: ok, 4.5 c, private=2468.0 МБ
+03:10:06.094  render           | Saved: 'C:\Users\gxcea\Projects\Clang\CyclesRx\bench\soak8h\soak_0039.png'
+CYCLESRX_SOAK: рендер 39: ok, 4.5 c, private=2472.3 МБ
+03:15:06.016  render           | Saved: 'C:\Users\gxcea\Projects\Clang\CyclesRx\bench\soak8h\soak_0040.png'
+CYCLESRX_SOAK: рендер 40: ok, 4.5 c, private=2476.1 МБ
+03:20:06.031  render           | Saved: 'C:\Users\gxcea\Projects\Clang\CyclesRx\bench\soak8h\soak_0041.png'
+CYCLESRX_SOAK: рендер 41: ok, 4.5 c, private=2480.2 МБ
+03:25:06.016  render           | Saved: 'C:\Users\gxcea\Projects\Clang\CyclesRx\bench\soak8h\soak_0042.png'
+CYCLESRX_SOAK: рендер 42: ok, 4.5 c, private=2484.2 МБ
+03:30:05.344  render           | Saved: 'C:\Users\gxcea\Projects\Clang\CyclesRx\bench\soak8h\soak_0043.png'
+CYCLESRX_SOAK: рендер 43: ok, 3.8 c, private=2486.8 МБ
+03:35:06.000  render           | Saved: 'C:\Users\gxcea\Projects\Clang\CyclesRx\bench\soak8h\soak_0044.png'
+CYCLESRX_SOAK: рендер 44: ok, 4.5 c, private=2488.1 МБ
+03:40:05.984  render           | Saved: 'C:\Users\gxcea\Projects\Clang\CyclesRx\bench\soak8h\soak_0045.png'
+CYCLESRX_SOAK: рендер 45: ok, 4.4 c, private=2496.0 МБ
+03:45:06.016  render           | Saved: 'C:\Users\gxcea\Projects\Clang\CyclesRx\bench\soak8h\soak_0046.png'
+CYCLESRX_SOAK: рендер 46: ok, 4.5 c, private=2500.1 МБ
+03:50:05.578  render           | Saved: 'C:\Users\gxcea\Projects\Clang\CyclesRx\bench\soak8h\soak_0047.png'
+CYCLESRX_SOAK: рендер 47: ok, 4.0 c, private=2504.1 МБ
+03:55:05.359  render           | Saved: 'C:\Users\gxcea\Projects\Clang\CyclesRx\bench\soak8h\soak_0048.png'
+CYCLESRX_SOAK: рендер 48: ok, 3.8 c, private=2508.2 МБ
+04:00:05.781  render           | Saved: 'C:\Users\gxcea\Projects\Clang\CyclesRx\bench\soak8h\soak_0049.png'
+CYCLESRX_SOAK: рендер 49: ok, 4.2 c, private=2512.1 МБ
+04:05:05.359  render           | Saved: 'C:\Users\gxcea\Projects\Clang\CyclesRx\bench\soak8h\soak_0050.png'
+CYCLESRX_SOAK: рендер 50: ok, 3.8 c, private=2516.0 МБ
+04:10:06.094  render           | Saved: 'C:\Users\gxcea\Projects\Clang\CyclesRx\bench\soak8h\soak_0051.png'
+CYCLESRX_SOAK: рендер 51: ok, 4.5 c, private=2520.2 МБ
+04:15:05.422  render           | Saved: 'C:\Users\gxcea\Projects\Clang\CyclesRx\bench\soak8h\soak_0052.png'
+CYCLESRX_SOAK: рендер 52: ok, 3.9 c, private=2516.3 МБ
+04:20:06.000  render           | Saved: 'C:\Users\gxcea\Projects\Clang\CyclesRx\bench\soak8h\soak_0053.png'
+CYCLESRX_SOAK: рендер 53: ok, 4.4 c, private=2528.5 МБ
+04:25:06.016  render           | Saved: 'C:\Users\gxcea\Projects\Clang\CyclesRx\bench\soak8h\soak_0054.png'
+CYCLESRX_SOAK: рендер 54: ok, 4.5 c, private=2532.2 МБ
+04:30:05.437  render           | Saved: 'C:\Users\gxcea\Projects\Clang\CyclesRx\bench\soak8h\soak_0055.png'
+CYCLESRX_SOAK: рендер 55: ok, 3.9 c, private=2536.5 МБ
+04:35:05.578  render           | Saved: 'C:\Users\gxcea\Projects\Clang\CyclesRx\bench\soak8h\soak_0056.png'
+CYCLESRX_SOAK: рендер 56: ok, 4.0 c, private=2540.1 МБ
+04:40:06.000  render           | Saved: 'C:\Users\gxcea\Projects\Clang\CyclesRx\bench\soak8h\soak_0057.png'
+CYCLESRX_SOAK: рендер 57: ok, 4.4 c, private=2544.2 МБ
+04:45:06.016  render           | Saved: 'C:\Users\gxcea\Projects\Clang\CyclesRx\bench\soak8h\soak_0058.png'
+CYCLESRX_SOAK: рендер 58: ok, 4.4 c, private=2548.7 МБ
+04:50:05.453  render           | Saved: 'C:\Users\gxcea\Projects\Clang\CyclesRx\bench\soak8h\soak_0059.png'
+CYCLESRX_SOAK: рендер 59: ok, 3.9 c, private=2552.5 МБ
+04:55:06.031  render           | Saved: 'C:\Users\gxcea\Projects\Clang\CyclesRx\bench\soak8h\soak_0060.png'
+CYCLESRX_SOAK: рендер 60: ok, 4.5 c, private=2556.5 МБ
+05:00:05.344  render           | Saved: 'C:\Users\gxcea\Projects\Clang\CyclesRx\bench\soak8h\soak_0061.png'
+CYCLESRX_SOAK: рендер 61: ok, 3.8 c, private=2560.7 МБ
+05:05:06.031  render           | Saved: 'C:\Users\gxcea\Projects\Clang\CyclesRx\bench\soak8h\soak_0062.png'
+CYCLESRX_SOAK: рендер 62: ok, 4.5 c, private=2564.4 МБ
+05:10:06.062  render           | Saved: 'C:\Users\gxcea\Projects\Clang\CyclesRx\bench\soak8h\soak_0063.png'
+CYCLESRX_SOAK: рендер 63: ok, 4.5 c, private=2568.6 МБ
+05:15:06.094  render           | Saved: 'C:\Users\gxcea\Projects\Clang\CyclesRx\bench\soak8h\soak_0064.png'
+CYCLESRX_SOAK: рендер 64: ok, 4.5 c, private=2572.4 МБ
+05:20:06.062  render           | Saved: 'C:\Users\gxcea\Projects\Clang\CyclesRx\bench\soak8h\soak_0065.png'
+CYCLESRX_SOAK: рендер 65: ok, 4.5 c, private=2576.1 МБ
+05:25:05.391  render           | Saved: 'C:\Users\gxcea\Projects\Clang\CyclesRx\bench\soak8h\soak_0066.png'
+CYCLESRX_SOAK: рендер 66: ok, 3.8 c, private=2580.1 МБ
+05:30:05.391  render           | Saved: 'C:\Users\gxcea\Projects\Clang\CyclesRx\bench\soak8h\soak_0067.png'
+CYCLESRX_SOAK: рендер 67: ok, 3.8 c, private=2583.4 МБ
+05:35:05.391  render           | Saved: 'C:\Users\gxcea\Projects\Clang\CyclesRx\bench\soak8h\soak_0068.png'
+CYCLESRX_SOAK: рендер 68: ok, 3.8 c, private=2588.4 МБ
+05:40:06.031  render           | Saved: 'C:\Users\gxcea\Projects\Clang\CyclesRx\bench\soak8h\soak_0069.png'
+CYCLESRX_SOAK: рендер 69: ok, 4.5 c, private=2592.4 МБ
+05:45:06.078  render           | Saved: 'C:\Users\gxcea\Projects\Clang\CyclesRx\bench\soak8h\soak_0070.png'
+CYCLESRX_SOAK: рендер 70: ok, 4.5 c, private=2596.7 МБ
+05:50:06.031  render           | Saved: 'C:\Users\gxcea\Projects\Clang\CyclesRx\bench\soak8h\soak_0071.png'
+CYCLESRX_SOAK: рендер 71: ok, 4.5 c, private=2600.3 МБ
+05:55:06.031  render           | Saved: 'C:\Users\gxcea\Projects\Clang\CyclesRx\bench\soak8h\soak_0072.png'
+CYCLESRX_SOAK: рендер 72: ok, 4.5 c, private=2604.6 МБ
+06:00:05.453  render           | Saved: 'C:\Users\gxcea\Projects\Clang\CyclesRx\bench\soak8h\soak_0073.png'
+CYCLESRX_SOAK: рендер 73: ok, 3.9 c, private=2607.2 МБ
+06:05:06.031  render           | Saved: 'C:\Users\gxcea\Projects\Clang\CyclesRx\bench\soak8h\soak_0074.png'
+CYCLESRX_SOAK: рендер 74: ok, 4.5 c, private=2612.2 МБ
+06:10:05.437  render           | Saved: 'C:\Users\gxcea\Projects\Clang\CyclesRx\bench\soak8h\soak_0075.png'
+CYCLESRX_SOAK: рендер 75: ok, 3.9 c, private=2616.4 МБ
+06:15:06.047  render           | Saved: 'C:\Users\gxcea\Projects\Clang\CyclesRx\bench\soak8h\soak_0076.png'
+CYCLESRX_SOAK: рендер 76: ok, 4.5 c, private=2612.2 МБ
+06:20:05.484  render           | Saved: 'C:\Users\gxcea\Projects\Clang\CyclesRx\bench\soak8h\soak_0077.png'
+CYCLESRX_SOAK: рендер 77: ok, 3.9 c, private=2624.4 МБ
+06:25:06.062  render           | Saved: 'C:\Users\gxcea\Projects\Clang\CyclesRx\bench\soak8h\soak_0078.png'
+CYCLESRX_SOAK: рендер 78: ok, 4.5 c, private=2628.8 МБ
+06:30:05.453  render           | Saved: 'C:\Users\gxcea\Projects\Clang\CyclesRx\bench\soak8h\soak_0079.png'
+CYCLESRX_SOAK: рендер 79: ok, 3.9 c, private=2632.4 МБ
+06:35:06.047  render           | Saved: 'C:\Users\gxcea\Projects\Clang\CyclesRx\bench\soak8h\soak_0080.png'
+CYCLESRX_SOAK: рендер 80: ok, 4.5 c, private=2636.9 МБ
+06:40:06.047  render           | Saved: 'C:\Users\gxcea\Projects\Clang\CyclesRx\bench\soak8h\soak_0081.png'
+CYCLESRX_SOAK: рендер 81: ok, 4.5 c, private=2641.3 МБ
+06:45:06.047  render           | Saved: 'C:\Users\gxcea\Projects\Clang\CyclesRx\bench\soak8h\soak_0082.png'
+CYCLESRX_SOAK: рендер 82: ok, 4.5 c, private=2644.6 МБ
+06:50:06.031  render           | Saved: 'C:\Users\gxcea\Projects\Clang\CyclesRx\bench\soak8h\soak_0083.png'
+CYCLESRX_SOAK: рендер 83: ok, 4.4 c, private=2649.5 МБ
+06:55:06.016  render           | Saved: 'C:\Users\gxcea\Projects\Clang\CyclesRx\bench\soak8h\soak_0084.png'
+CYCLESRX_SOAK: рендер 84: ok, 4.4 c, private=2652.6 МБ
+07:00:05.953  render           | Saved: 'C:\Users\gxcea\Projects\Clang\CyclesRx\bench\soak8h\soak_0085.png'
+CYCLESRX_SOAK: рендер 85: ok, 4.4 c, private=2657.6 МБ
+07:05:06.016  render           | Saved: 'C:\Users\gxcea\Projects\Clang\CyclesRx\bench\soak8h\soak_0086.png'
+CYCLESRX_SOAK: рендер 86: ok, 4.4 c, private=2661.5 МБ
+07:10:05.844  render           | Saved: 'C:\Users\gxcea\Projects\Clang\CyclesRx\bench\soak8h\soak_0087.png'
+CYCLESRX_SOAK: рендер 87: ok, 4.3 c, private=2665.5 МБ
+07:15:06.109  render           | Saved: 'C:\Users\gxcea\Projects\Clang\CyclesRx\bench\soak8h\soak_0088.png'
+CYCLESRX_SOAK: рендер 88: ok, 4.5 c, private=2669.7 МБ
+07:20:06.031  render           | Saved: 'C:\Users\gxcea\Projects\Clang\CyclesRx\bench\soak8h\soak_0089.png'
+CYCLESRX_SOAK: рендер 89: ok, 4.4 c, private=2674.8 МБ
+07:25:06.031  render           | Saved: 'C:\Users\gxcea\Projects\Clang\CyclesRx\bench\soak8h\soak_0090.png'
+CYCLESRX_SOAK: рендер 90: ok, 4.4 c, private=2678.6 МБ
+07:30:05.578  render           | Saved: 'C:\Users\gxcea\Projects\Clang\CyclesRx\bench\soak8h\soak_0091.png'
+CYCLESRX_SOAK: рендер 91: ok, 4.0 c, private=2673.6 МБ
+07:35:06.109  render           | Saved: 'C:\Users\gxcea\Projects\Clang\CyclesRx\bench\soak8h\soak_0092.png'
+CYCLESRX_SOAK: рендер 92: ok, 4.5 c, private=2685.9 МБ
+07:40:06.109  render           | Saved: 'C:\Users\gxcea\Projects\Clang\CyclesRx\bench\soak8h\soak_0093.png'
+CYCLESRX_SOAK: рендер 93: ok, 4.5 c, private=2690.3 МБ
+07:45:05.406  render           | Saved: 'C:\Users\gxcea\Projects\Clang\CyclesRx\bench\soak8h\soak_0094.png'
+CYCLESRX_SOAK: рендер 94: ok, 3.8 c, private=2693.6 МБ
+07:50:05.578  render           | Saved: 'C:\Users\gxcea\Projects\Clang\CyclesRx\bench\soak8h\soak_0095.png'
+CYCLESRX_SOAK: рендер 95: ok, 4.0 c, private=2697.4 МБ
+07:55:06.047  render           | Saved: 'C:\Users\gxcea\Projects\Clang\CyclesRx\bench\soak8h\soak_0096.png'
+CYCLESRX_SOAK: рендер 96: ok, 4.4 c, private=2701.7 МБ
+CYCLESRX_SOAK: DONE рендеров=96 ok=96 fail=0 за 480.0 мин
+CYCLESRX_SOAK: память: private 2323.3 -> 2701.7 МБ, дрейф +378.38 МБ (+48.30 МБ/ч)
+CYCLESRX_SOAK: пропущено release(): 3072
+CYCLESRX_SOAK: RESULT: DONE renders=96 ok=96 fail=0 skipped=3072
+Blender 5.3.1 (hash 6dba84d904e6 built 2026-12-08 02:50:58)

@@ -1,0 +1,214 @@
+#!/usr/bin/env python3
+"""CyclesRX: длинный соак без GUI (`blender -b --python soak_headless.py`).
+
+Один процесс Blender живёт `--duration` минут и каждые `--interval` минут
+рендерит кадр на HIP. Пишет CSV (время, private/working set, длительность
+рендера, результат) и в конце — дрейф памяти и счётчик пропущенных `release()`
+из `%TEMP%\\cyclesrx-hook.status`.
+
+Зачем: GUI-соак (`soak_gui.py`) требует рабочего WGL, а на этой машине
+контекст открывается с ошибками `WGL_ARB_extensions_string` и таймеры не
+крутятся. Долгая сессия проверяется в фоне: тот же путь Cycles/HIP, тот же
+шим, но без окна.
+
+  blender.exe -b --factory-startup --python soak_headless.py -- \
+      --duration 480 --interval 5 --out C:\\...\\bench\\soak
+"""
+
+import csv
+import ctypes
+import os
+import sys
+import time
+import traceback
+from ctypes import wintypes
+
+
+def script_argv():
+    if "--" in sys.argv:
+        return sys.argv[sys.argv.index("--") + 1:]
+    return []
+
+
+def parse_args():
+    import argparse
+
+    p = argparse.ArgumentParser(prog="soak_headless.py")
+    p.add_argument("--duration", type=float, default=480.0, metavar="МИН")
+    p.add_argument("--interval", type=float, default=5.0, metavar="МИН")
+    p.add_argument("--out", default=os.path.join(os.environ.get("TEMP", "."), "cyclesrx-soak"))
+    p.add_argument("--samples", type=int, default=16)
+    p.add_argument("--width", type=int, default=640)
+    p.add_argument("--height", type=int, default=400)
+    return p.parse_args(script_argv())
+
+
+ARGS = parse_args()
+
+try:
+    import bpy
+except ImportError:
+    sys.stderr.write("soak_headless.py запускается внутри Blender\n")
+    raise SystemExit(2)
+
+
+class PROCESS_MEMORY_COUNTERS(ctypes.Structure):
+    _fields_ = [("cb", wintypes.DWORD),
+                ("PageFaultCount", wintypes.DWORD),
+                ("PeakWorkingSetSize", ctypes.c_size_t),
+                ("WorkingSetSize", ctypes.c_size_t),
+                ("QuotaPeakPagedPoolUsage", ctypes.c_size_t),
+                ("QuotaPagedPoolUsage", ctypes.c_size_t),
+                ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t),
+                ("QuotaNonPagedPoolUsage", ctypes.c_size_t),
+                ("PagefileUsage", ctypes.c_size_t),
+                ("PeakPagefileUsage", ctypes.c_size_t),
+                ("PrivateUsage", ctypes.c_size_t)]
+
+
+def memory():
+    """(private_bytes, working_set_bytes) текущего процесса."""
+    try:
+        k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        psapi = ctypes.WinDLL("psapi", use_last_error=True)
+        k32.GetCurrentProcess.restype = wintypes.HANDLE
+        psapi.GetProcessMemoryInfo.argtypes = [wintypes.HANDLE, ctypes.c_void_p,
+                                               wintypes.DWORD]
+        psapi.GetProcessMemoryInfo.restype = wintypes.BOOL
+        counters = PROCESS_MEMORY_COUNTERS()
+        counters.cb = ctypes.sizeof(counters)
+        if psapi.GetProcessMemoryInfo(k32.GetCurrentProcess(), ctypes.byref(counters),
+                                      counters.cb):
+            return int(counters.PrivateUsage), int(counters.WorkingSetSize)
+    except Exception:  # noqa: BLE001
+        pass
+    return 0, 0
+
+
+def status_skipped():
+    """Сколько `release()` пропущено — из статуса шима."""
+    path = os.path.join(os.environ.get("TEMP", ""), "cyclesrx-hook.status")
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            for part in f.read().split():
+                if part.startswith("skipped="):
+                    return int(part.split("=", 1)[1])
+    except OSError:
+        pass
+    return None
+
+
+def configure():
+    """HIP + Cycles/GPU (или CPU при CYCLESRX_SOAK_CPU=1)."""
+    scene = bpy.context.scene
+    if os.environ.get("CYCLESRX_SOAK_CPU") == "1":
+        scene.render.engine = "CYCLES"
+        scene.cycles.device = "CPU"
+        scene.cycles.samples = ARGS.samples
+        scene.cycles.use_adaptive_sampling = True
+        scene.cycles.use_denoising = True
+        scene.render.resolution_x = ARGS.width
+        scene.render.resolution_y = ARGS.height
+        scene.render.resolution_percentage = 100
+        scene.render.image_settings.file_format = "PNG"
+        return "CPU (контрольный прогон)"
+
+    prefs = bpy.context.preferences.addons["cycles"].preferences
+    prefs.compute_device_type = "HIP"
+    prefs.get_devices()
+    hip = [d for d in prefs.devices if d.type == "HIP"]
+    if not hip:
+        raise RuntimeError("нет HIP-устройства в Cycles")
+    for dev in prefs.devices:
+        dev.use = (dev.type == "HIP")
+    scene = bpy.context.scene
+    scene.render.engine = "CYCLES"
+    scene.cycles.device = "GPU"
+    scene.cycles.samples = ARGS.samples
+    scene.cycles.use_adaptive_sampling = True
+    scene.cycles.use_denoising = True
+    scene.render.resolution_x = ARGS.width
+    scene.render.resolution_y = ARGS.height
+    scene.render.resolution_percentage = 100
+    scene.render.image_settings.file_format = "PNG"
+    return hip[0].name
+
+
+def main():
+    out_dir = os.path.abspath(ARGS.out)
+    os.makedirs(out_dir, exist_ok=True)
+    csv_path = os.path.join(out_dir, "soak_headless.csv")
+    device = configure()
+    print("CYCLESRX_SOAK: старт: device=%s, %dx%d, %d spp, интервал %.1f мин, "
+          "длительность %.1f мин" % (device, ARGS.width, ARGS.height, ARGS.samples,
+                                     ARGS.interval, ARGS.duration))
+    print("CYCLESRX_SOAK: CSV: %s" % csv_path)
+    sys.stdout.flush()
+
+    started = time.monotonic()
+    rows = []
+    ok = fail = 0
+    with open(csv_path, "w", newline="", encoding="utf-8-sig") as f:
+        writer = csv.writer(f)
+        writer.writerow(["time", "elapsed_s", "private_bytes", "working_set_bytes",
+                         "render_s", "result"])
+        f.flush()
+        num = 0
+        while time.monotonic() - started < ARGS.duration * 60.0:
+            num += 1
+            png = os.path.join(out_dir, "soak_%04d.png" % num)
+            bpy.context.scene.render.filepath = png
+            t0 = time.monotonic()
+            result = "ok"
+            try:
+                bpy.ops.render.render(write_still=True)
+            except Exception as ex:  # noqa: BLE001
+                result = "fail: " + str(ex).replace("\n", " ")[:200]
+            took = time.monotonic() - t0
+            if result == "ok" and (not os.path.isfile(png) or os.path.getsize(png) < 1024):
+                result = "fail: PNG не записан"
+            private, working = memory()
+            row = [time.strftime("%H:%M:%S"), int(time.monotonic() - started),
+                   private, working, round(took, 2), result]
+            writer.writerow(row)
+            f.flush()
+            rows.append(row)
+            if result == "ok":
+                ok += 1
+            else:
+                fail += 1
+            print("CYCLESRX_SOAK: рендер %d: %s, %.1f c, private=%.1f МБ"
+                  % (num, result, took, private / 1048576.0))
+            sys.stdout.flush()
+            left = ARGS.interval * 60.0 - took
+            if left > 0:
+                time.sleep(left)
+
+    total_min = (time.monotonic() - started) / 60.0
+    drift = ""
+    if len(rows) >= 3:
+        base, last = rows[1], rows[-1]
+        hours = (last[1] - base[1]) / 3600.0
+        if hours > 0 and base[2] > 0:
+            delta_mb = (last[2] - base[2]) / 1048576.0
+            drift = ("private %.1f -> %.1f МБ, дрейф %+.2f МБ (%+.2f МБ/ч)"
+                     % (base[2] / 1048576.0, last[2] / 1048576.0, delta_mb,
+                        delta_mb / hours))
+    skipped = None if os.environ.get("CYCLESRX_SOAK_CPU") == "1" else status_skipped()
+    print("CYCLESRX_SOAK: DONE рендеров=%d ok=%d fail=%d за %.1f мин" % (num, ok, fail, total_min))
+    if drift:
+        print("CYCLESRX_SOAK: память: " + drift)
+    if skipped is not None:
+        print("CYCLESRX_SOAK: пропущено release(): %d" % skipped)
+    print("CYCLESRX_SOAK: RESULT: DONE renders=%d ok=%d fail=%d skipped=%s"
+          % (num, ok, fail, "-" if skipped is None else skipped))
+    sys.stdout.flush()
+    os._exit(0)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception:  # noqa: BLE001
+        traceback.print_exc()
+        os._exit(3)

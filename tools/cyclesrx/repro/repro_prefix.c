@@ -52,6 +52,7 @@ static int (*p_hipModuleLaunchKernel)(hipFunction_t, unsigned int, unsigned int,
 static int (*p_hipMalloc)(void **, size_t);
 static int (*p_hipFree)(void *);
 static int (*p_hipMemsetD8)(hipDeviceptr_t, unsigned char, size_t);
+static int (*p_hipMemcpyDtoH)(void *, hipDeviceptr_t, size_t);
 static int (*p_hipDeviceSynchronize)(void);
 static int (*p_hipStreamSynchronize)(hipStream_t);
 
@@ -251,6 +252,8 @@ int main(int argc, char **argv)
   int use_veh = 0;
   int fill_hidden = 0;
   int strict = 0;
+  int verify = 0;
+  int block = 1024;
 
   for (int i = 1; i < argc; i++) {
     if (!strncmp(argv[i], "--elf=", 6)) elf_path = argv[i] + 6;
@@ -267,6 +270,8 @@ int main(int argc, char **argv)
     else if (!strcmp(argv[i], "--hidden")) fill_hidden = 1;
     else if (!strcmp(argv[i], "--skipbad")) g_skip_bad = 1;
     else if (!strcmp(argv[i], "--strict")) strict = 1;
+    else if (!strcmp(argv[i], "--verify")) verify = 1;
+    else if (!strncmp(argv[i], "--block=", 8)) block = atoi(argv[i] + 8);
   }
 
   if (use_veh || g_skip_bad) {
@@ -293,6 +298,7 @@ int main(int argc, char **argv)
   NEED(hipMalloc);
   NEED(hipFree);
   NEED(hipMemsetD8);
+  NEED(hipMemcpyDtoH);
   NEED(hipDeviceSynchronize);
   *(FARPROC *)&p_hipStreamSynchronize = GetProcAddress(g_lib, "hipStreamSynchronize");
 
@@ -366,6 +372,11 @@ int main(int argc, char **argv)
   }
   p_hipMemsetD8((hipDeviceptr_t)d_counter, 0, 4096);
   p_hipMemsetD8((hipDeviceptr_t)d_sums, 0, 4096);
+  if (verify) {
+    /* Маркер: если ядро не запишет out[] (например, не смогло прочитать
+     * приватную память и упало/не выполнилось), увидим 0xEFEFEFEF. */
+    p_hipMemsetD8((hipDeviceptr_t)d_sums, 0xEF, 4096);
+  }
 
   hipDeviceptr_t a0 = (hipDeviceptr_t)d_counter;
   hipDeviceptr_t a1 = (hipDeviceptr_t)d_sums;
@@ -374,8 +385,11 @@ int main(int argc, char **argv)
   /* Упакованный kernarg для варианта --extra: layout (ptr, ptr, int) = 20 Б,
    * дальше паддинг нулями до запрошенного размера. Буфер выровнен на 16. */
   unsigned char *packed = NULL;
+  size_t extra_size_sz = (size_t)extra_size; /* HIP ждёт size_t*, а не int*: */
+                                            /* 4-байтовый int читается как 8 байт, */
+                                            /* старшая половина — мусор из стека. */
   if (extra_size > 0) {
-    packed = (unsigned char *)_aligned_malloc((size_t)extra_size, 16);
+    packed = (unsigned char *)_aligned_malloc((size_t)extra_size, 256);
     memset(packed, 0, (size_t)extra_size);
     memcpy(packed, &a0, 8);
     memcpy(packed + 8, &a1, 8);
@@ -407,10 +421,10 @@ int main(int argc, char **argv)
     for (int att = 0; att < attempts && !done; att++) {
       if (extra_size > 0) {
         void *extra[] = {HIP_LAUNCH_PARAM_BUFFER_POINTER, packed,
-                         HIP_LAUNCH_PARAM_BUFFER_SIZE, &extra_size,
+                         HIP_LAUNCH_PARAM_BUFFER_SIZE, &extra_size_sz,
                          HIP_LAUNCH_PARAM_END};
         __try {
-          last_r = p_hipModuleLaunchKernel(fn, 1, 1, 1, 1024, 1, 1, 0, NULL, NULL,
+          last_r = p_hipModuleLaunchKernel(fn, 1, 1, 1, (unsigned)block, 1, 1, 0, NULL, NULL,
                                            (void **)extra);
           done = 1;
         }
@@ -425,7 +439,7 @@ int main(int argc, char **argv)
         params[1] = &a1;
         params[2] = &a2;
         __try {
-          last_r = p_hipModuleLaunchKernel(fn, 1, 1, 1, 1024, 1, 1, 0, NULL, params,
+          last_r = p_hipModuleLaunchKernel(fn, 1, 1, 1, (unsigned)block, 1, 1, 0, NULL, params,
                                            NULL);
           done = 1;
         }
@@ -448,6 +462,15 @@ int main(int argc, char **argv)
   p_hipDeviceSynchronize();
   printf("OK последний hipModuleLaunchKernel=%d (пропущено мусорных release: %d)\n", last_r,
          g_skipped);
+  if (verify) {
+    int host[8] = {0};
+    const int cr = p_hipMemcpyDtoH(host, (hipDeviceptr_t)d_sums, sizeof(host));
+    printf("verify(memcpy=%d):", cr);
+    for (int i = 0; i < 8; i++) {
+      printf(" %d", host[i]);
+    }
+    printf("\n");
+  }
   if (strict && last_r != 0) {
     printf("СТРОГИЙ РЕЖИМ: запуск вернул %d\n", last_r);
     return 4;

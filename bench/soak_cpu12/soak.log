@@ -1,0 +1,13 @@
+CYCLESRX_SOAK: старт: device=CPU (контрольный прогон), 640x400, 16 spp, интервал 4.0 мин, длительность 12.0 мин
+CYCLESRX_SOAK: CSV: C:\Users\gxcea\Projects\Clang\CyclesRx\bench\soak_cpu12\soak_headless.csv
+00:06.735  render           | Saved: 'C:\Users\gxcea\Projects\Clang\CyclesRx\bench\soak_cpu12\soak_0001.png'
+CYCLESRX_SOAK: рендер 1: ok, 5.2 c, private=197.4 МБ
+04:05.578  render           | Saved: 'C:\Users\gxcea\Projects\Clang\CyclesRx\bench\soak_cpu12\soak_0002.png'
+CYCLESRX_SOAK: рендер 2: ok, 4.1 c, private=273.6 МБ
+08:05.547  render           | Saved: 'C:\Users\gxcea\Projects\Clang\CyclesRx\bench\soak_cpu12\soak_0003.png'
+CYCLESRX_SOAK: рендер 3: ok, 4.0 c, private=273.6 МБ
+CYCLESRX_SOAK: DONE рендеров=3 ok=3 fail=0 за 12.0 мин
+CYCLESRX_SOAK: память: private 273.6 -> 273.6 МБ, дрейф +0.00 МБ (+0.00 МБ/ч)
+CYCLESRX_SOAK: пропущено release(): 3072
+CYCLESRX_SOAK: RESULT: DONE renders=3 ok=3 fail=0 skipped=3072
+Blender 5.3.1 (hash 6dba84d904e6 built 2026-12-08 02:50:58)
