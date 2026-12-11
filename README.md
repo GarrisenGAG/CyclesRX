@@ -91,7 +91,7 @@ Render-Retry.cmd scene.blend out.png 6
 
 ## Install
 
-1. Download `CyclesRX-0.1.0.zip` from
+1. Download `CyclesRX-0.2.0.zip` from
    [Releases](https://github.com/GarrisenGAG/CyclesRX/releases) and unpack it
    anywhere.
 2. Run `Install-CyclesRX.cmd`. It finds Blender, prints what it is going to do,
