@@ -44,6 +44,13 @@ Useful variables: `CYCLESRX_SELFTEST_OUT`, `CYCLESRX_SELFTEST_SAMPLES`,
 
 The feature comparison uses numpy, which ships with Blender's Python.
 
+`light_linking` compares a GPU render against a CPU one, so it currently fails
+on the GPU for the same reason the shadow check does: the shadow-ray traversal
+returns false hits, and a light-linked cube can come out completely dark
+([the shadows](../../docs/how-it-works.md#the-shadows)). A `light_linking: FAIL`
+on the GPU is expected until that is fixed; the other checks and `--cpu` are
+unaffected.
+
 ## Shim environment variables
 
 The shim reads configuration from the environment only; it never reads files.
