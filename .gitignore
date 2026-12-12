@@ -73,6 +73,7 @@ __pycache__/
 *.pyc
 
 # артефакты CI и собранные zip-комплекты (публикуются как релиз, не в git)
+dist/
 dist/ci/
 dist/*.zip
 dist/*.exe
