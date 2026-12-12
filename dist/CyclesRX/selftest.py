@@ -1,14 +1,14 @@
-"""Самопроверка Cycles на GPU внутри Blender (запускается через `blender -b --python`).
+"""Self test for Cycles on the GPU inside Blender, run through `blender -b --python`.
 
-Что проверяет:
-  1. устройство HIP видно и включается;
-  2. кадр рендерится на GPU (Cycles, device=GPU);
-  3. денойзер (OIDN, CPU) включён и отрабатывает;
-  4. компоузер участвует в выводе (узлы, если API доступен);
-  5. PNG записан и не чёрный.
+Checks:
+  1. the HIP device is listed and can be enabled;
+  2. a frame renders on the GPU (Cycles, device=GPU);
+  3. the denoiser (OIDN, CPU) is on and runs;
+  4. the compositor takes part in the output (nodes, when the API allows);
+  5. the PNG is written and is not black.
 
-Печатает строку `CYCLESRX_RESULT: OK ...` или `CYCLESRX_RESULT: FAIL ...`
-и завершается с кодом 0/3 — по нему установщик и ориентируется.
+Prints `CYCLESRX_RESULT: OK ...` or `CYCLESRX_RESULT: FAIL ...` and exits
+with 0/3, which is what the installer looks at.
 """
 
 import os
@@ -22,7 +22,6 @@ if not OUT:
     OUT = os.path.join(os.environ.get("TEMP", "."), "cyclesrx_selftest.png")
 SAMPLES = int(os.environ.get("CYCLESRX_SELFTEST_SAMPLES", "24"))
 
-
 def cycles_prefs():
     addons = bpy.context.preferences.addons
     for key in ("cycles", "Cycles"):
@@ -33,11 +32,10 @@ def cycles_prefs():
             return mod.preferences
     return None
 
-
 def main():
     prefs = cycles_prefs()
     if prefs is None:
-        print("CYCLESRX_RESULT: FAIL нет аддона cycles")
+        print("CYCLESRX_RESULT: FAIL the cycles addon is missing")
         return 3
 
     try:
@@ -55,7 +53,7 @@ def main():
     print("CYCLESRX_DEVICES: %s" % [(d.name, d.type, d.use) for d in devs])
     hip = [d for d in devs if d.type == "HIP"]
     if not hip:
-        print("CYCLESRX_RESULT: FAIL нет HIP-устройства в списке Cycles")
+        print("CYCLESRX_RESULT: FAIL no HIP device in the Cycles device list")
         return 3
 
     for d in prefs.devices:
@@ -78,7 +76,6 @@ def main():
     scene.render.filepath = OUT
     scene.render.use_compositing = True
 
-    # Компоузер: включаем дерево и (если API на месте) ставим Glare.
     # Blender 5.x: scene.compositing_node_group; 4.x: scene.node_tree.
     comp_ok = False
     try:
@@ -100,7 +97,6 @@ def main():
             if out_node is None:
                 out_node = next((n for n in tree.nodes if n.type == "GROUP_OUTPUT"), None)
             if out_node is None:
-                # 5.x: выход группы + сокет в интерфейсе
                 out_node = tree.nodes.new("NodeGroupOutput")
                 if hasattr(tree, "interface"):
                     tree.interface.new_socket(name="Image", in_out="OUTPUT",
@@ -109,21 +105,21 @@ def main():
                 tree.links.new(rl.outputs["Image"], glare.inputs["Image"])
                 tree.links.new(glare.outputs["Image"], out_node.inputs["Image"])
             except Exception as link_ex:
-                print("CYCLESRX_COMPOSITOR: связи не созданы (%s)" % link_ex)
+                print("CYCLESRX_COMPOSITOR: links not created (%s)" % link_ex)
             comp_ok = True
-            print("CYCLESRX_COMPOSITOR: узлов=%d" % len(tree.nodes))
+            print("CYCLESRX_COMPOSITOR: nodes=%d" % len(tree.nodes))
     except Exception as ex:
-        print("CYCLESRX_COMPOSITOR: недоступен (%s), рендер без узлов" % ex)
+        print("CYCLESRX_COMPOSITOR: unavailable (%s), rendering without nodes" % ex)
 
     try:
         bpy.ops.render.render(write_still=True)
     except Exception:
         traceback.print_exc()
-        print("CYCLESRX_RESULT: FAIL рендер упал")
+        print("CYCLESRX_RESULT: FAIL the render crashed")
         return 3
 
     if not os.path.isfile(OUT):
-        print("CYCLESRX_RESULT: FAIL файл не записан: %s" % OUT)
+        print("CYCLESRX_RESULT: FAIL file not written: %s" % OUT)
         return 3
 
     img = bpy.data.images.load(OUT)
@@ -133,19 +129,18 @@ def main():
     peak = max(rgb) if rgb else 0.0
     print("CYCLESRX_IMAGE: mean=%.4f peak=%.4f size=%d" % (mean, peak, len(px)))
     if peak <= 0.001:
-        print("CYCLESRX_RESULT: FAIL кадр чёрный")
+        print("CYCLESRX_RESULT: FAIL the frame is black")
         return 3
 
     print("CYCLESRX_RESULT: OK mean=%.4f peak=%.4f denoise=1 compositor=%d file=%s"
           % (mean, peak, 1 if comp_ok else 0, OUT))
     return 0
 
-
 try:
     code = main()
 except Exception:
     traceback.print_exc()
-    print("CYCLESRX_RESULT: FAIL исключение в самотесте")
+    print("CYCLESRX_RESULT: FAIL exception in the self test")
     code = 3
 
 sys.exit(code)

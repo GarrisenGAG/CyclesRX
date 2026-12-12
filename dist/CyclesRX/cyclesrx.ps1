@@ -1,15 +1,5 @@
-﻿# CyclesRX — установка поддержки Cycles на старых Radeon (gfx803 / Polaris) в Blender.
+﻿#
 #
-# Что делает:
-#   1. находит установленный Blender (или берёт указанный путь);
-#   2. проверяет, что это сборка с исходниками ядра Cycles (Blender 4.2+ / 5.x);
-#   3. кладёт рядом с blender.exe шим amdhip64_6.dll (переходник HIP 6 → драйверный HIP 5.7);
-#   4. кладёт предкомпилированное ядро kernel_gfx803.fatbin.zst в lib Cycles;
-#   5. проверяет результат пробным рендером на GPU;
-#   6. умеет полностью откатиться (-Revert) — исходные файлы Blender не меняются.
-#
-# Ничего в самой установке Blender не правится: только добавляются два файла,
-# оба под контролем манифеста .cyclesrx\manifest.json.
 
 [CmdletBinding()]
 param(
@@ -25,7 +15,6 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
-# UTF-8 в консоли: иначе русский текст при cp866 нечитаем.
 try { chcp 65001 | Out-Null } catch { }
 try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false) } catch { }
 
@@ -38,7 +27,6 @@ function Write-Info($msg) { Write-Host "[CyclesRX] $msg" }
 function Write-Warn2($msg) { Write-Host "[CyclesRX] $msg" -ForegroundColor Yellow }
 function Write-Err2($msg) { Write-Host "[CyclesRX] $msg" -ForegroundColor Red }
 
-# ---------------------------------------------------------------- обнаружение
 
 function Get-SteamRoots {
     $roots = @()
@@ -75,7 +63,6 @@ function Test-BlenderExe($path) {
     if (-not $path) { return $null }
     if (Test-Path $path -PathType Leaf) {
         if ((Split-Path -Leaf $path) -ine 'blender.exe') { return $null }
-        # канонизируем регистр букв, иначе из Steam VDF приходит весь путь в нижнем регистре
         $parent = Split-Path -Parent $path
         $found = Get-ChildItem -LiteralPath $parent -Filter 'blender.exe' -ErrorAction SilentlyContinue |
             Select-Object -First 1
@@ -95,7 +82,7 @@ function Find-BlenderCandidates {
     if ($Blender) {
         $item = Test-BlenderExe $Blender
         if ($item) { [void]$found.Add($item.FullName) }
-        else { throw "По пути '$Blender' blender.exe не найден." }
+        else { throw "No blender.exe at '$Blender'." }
         return $found
     }
 
@@ -129,8 +116,6 @@ function Find-BlenderCandidates {
     $cmd = Get-Command blender.exe -ErrorAction SilentlyContinue
     if ($cmd) { [void]$found.Add($cmd.Source) }
 
-    # одинаковые пути в разном регистре (Steam VDF отдаёт lower-case) — схлопываем,
-    # оставляя вариант с нормальным регистром
     $unique = @{}
     foreach ($p in $found) {
         $key = $p.ToLowerInvariant()
@@ -169,7 +154,6 @@ function Get-BlenderVersion($exePath) {
     try { return (Get-Item $exePath).VersionInfo.FileVersion } catch { return '?' }
 }
 
-# --------------------------------------------------------------- права записи
 
 function Test-Writable($dir) {
     try {
@@ -189,16 +173,14 @@ function Invoke-Elevated {
     if ($PSBoundParameters.ContainsKey('VerifyAttempts')) { $argList += @('-VerifyAttempts', $VerifyAttempts) }
     if ($FilesDir) { $argList += @('-FilesDir', "`"$FilesDir`"") }
     if ($Force) { $argList += '-Force' }
-    Write-Info 'нужны права администратора — запрашиваю повышение...'
+    Write-Info 'administrator rights needed, asking for elevation...'
     $proc = Start-Process -FilePath 'powershell.exe' -ArgumentList $argList -Verb RunAs -Wait -PassThru
     exit $proc.ExitCode
 }
 
-# -------------------------------------------------------------------- манифест
 
 function Read-Manifest($root) {
     $path = Join-Path $root "$Marker\manifest.json"
-    # манифест пишется UTF-8 без BOM — читаем так же, иначе кириллица в путях портится
     if (Test-Path $path) { return (Get-Content -Raw -Path $path -Encoding UTF8 | ConvertFrom-Json) }
     return $null
 }
@@ -208,7 +190,6 @@ function Write-Manifest($root, $data) {
     if (-not (Test-Path $dir)) { New-Item -ItemType Directory -Path $dir | Out-Null }
     $path = Join-Path $dir 'manifest.json'
     $json = $data | ConvertTo-Json -Depth 6
-    # UTF-8 без BOM: манифест читают и PowerShell, и сторонние инструменты
     [System.IO.File]::WriteAllText($path, $json, (New-Object System.Text.UTF8Encoding($false)))
 }
 
@@ -217,12 +198,8 @@ function Get-FileHashSafe($path) {
     return $null
 }
 
-# ---------------------------------------------------------------- статус хука
-# Шим (hip_shim/shim.c) пишет статус установки хука в %TEMP%\cyclesrx-hook.status:
 #   installed=1 offset=0x3A8D60 match=scan skipped=0
 #   installed=0 offset=0x0 match=missing skipped=0
-# Формат — одна строка key=value; файл перезаписывается при установке хука и
-# при пропусках release().
 
 function Get-HookStatusPath {
     return (Join-Path $env:TEMP 'cyclesrx-hook.status')
@@ -245,7 +222,6 @@ function Read-HookStatus {
             'skipped'   { $n = 0; if ([int]::TryParse($val, [ref]$n)) { $status.skipped = $n } }
         }
     }
-    # без installed строка бесполезна — считаем, что статуса нет
     if ($null -eq $status.installed) { return $null }
     return $status
 }
@@ -266,17 +242,13 @@ function Get-DriverVersion {
 function Write-HookWarning($match) {
     if (-not $match) { $match = 'none' }
     $driverVer = Get-DriverVersion
-    Write-Err2 ("ВНИМАНИЕ: драйвер AMD не поддерживается обходом падений (match={0})." -f $match)
-    Write-Err2 'Рендер установлен, но может падать в ~50 % запусков.'
-    Write-Err2 'Варианты: 1) откатить драйвер на 31.0.21925.1001 (amdhip64.dll 10.0.3584.0);'
-    Write-Err2 '          2) прислать версию драйвера разработчику.'
-    Write-Err2 ("ваша версия драйвера: {0}" -f $driverVer)
+    Write-Err2 ("WARNING: the AMD driver is not covered by the crash workaround (match={0})." -f $match)
+    Write-Err2 'The render is installed but may crash in about 50% of runs.'
+    Write-Err2 'Options: 1) roll the driver back to 31.0.21925.1001 (amdhip64.dll 10.0.3584.0);'
+    Write-Err2 '         2) send the driver version to the developer.'
+    Write-Err2 ("your driver version: {0}" -f $driverVer)
 }
 
-# ------------------------------------------------------------------ мета ядра
-# build_kernel.py кладёт рядом с ядром <out>.meta.json, package.py поставляет
-# его как files\kernel_gfx803.meta.json. Версия в нём — FileVersion blender.exe,
-# то есть тот же источник, что у Get-BlenderVersion, поэтому строки совпадают.
 
 function Get-VersionParts($text) {
     if (-not $text) { return $null }
@@ -291,11 +263,10 @@ function Get-VersionParts($text) {
     }
 }
 
-# true — ставим, false — отказ (major/minor не совпали, а -Force не задан)
 function Test-KernelMeta($filesDir, $blenderVer, $exePath) {
     $metaPath = Join-Path $filesDir 'kernel_gfx803.meta.json'
     if (-not (Test-Path $metaPath)) {
-        Write-Warn2 'рядом с ядром нет kernel_gfx803.meta.json — версию Blender не проверяю, продолжаю.'
+        Write-Warn2 'no kernel_gfx803.meta.json next to the kernel, skipping the Blender version check'
         return $true
     }
 
@@ -303,7 +274,7 @@ function Test-KernelMeta($filesDir, $blenderVer, $exePath) {
     try {
         $meta = Get-Content -Raw -Path $metaPath -Encoding UTF8 | ConvertFrom-Json
     } catch {
-        Write-Warn2 'не удалось разобрать kernel_gfx803.meta.json — версию Blender не проверяю, продолжаю.'
+        Write-Warn2 'cannot parse kernel_gfx803.meta.json, skipping the Blender version check'
         return $true
     }
 
@@ -314,27 +285,25 @@ function Test-KernelMeta($filesDir, $blenderVer, $exePath) {
     $kernelParts = Get-VersionParts $kernelVer
     $targetParts = Get-VersionParts $blenderVer
     if (-not $kernelParts -or -not $targetParts) {
-        Write-Warn2 ("в метаданных ядра версия '{0}', у Blender '{1}' — сравнить не могу, продолжаю." -f $kernelVer, $blenderVer)
+        Write-Warn2 ("kernel metadata says '{0}', Blender reports '{1}', cannot compare, continuing." -f $kernelVer, $blenderVer)
         return $true
     }
 
     if ($kernelParts.Major -ne $targetParts.Major -or $kernelParts.Minor -ne $targetParts.Minor) {
-        Write-Err2 ("ядро собрано для {0}, у вас {1}. Комплект ядра привязан к версии Blender: либо дождитесь сборки под {1}, либо пересоберите сами — python tools/cyclesrx/build_kernel.py --blender `"{2}`" (нужен clang 17 + HIP SDK 5.7, ~8 мин, см. docs/06)." -f $kernelVer, $blenderVer, (Split-Path -Parent $exePath))
+        Write-Err2 ("kernel built for {0}, this is {1}. The kernel belongs to one Blender version: wait for a build for {1}, or rebuild it with python tools/cyclesrx/build_kernel.py --blender `"{2}`" (needs clang 17 + HIP SDK 5.7, about 8 minutes, see docs/06)." -f $kernelVer, $blenderVer, (Split-Path -Parent $exePath))
         if (-not $Force) {
-            Write-Err2 'установка отменена; если ядро точно подходит — повторите с -Force.'
+            Write-Err2 'install cancelled; if the kernel does fit, repeat with -Force.'
             return $false
         }
-        Write-Warn2 'версии не совпали, но задан -Force — продолжаю (структуры KernelGlobals могут разойтись).'
+        Write-Warn2 'versions differ but -Force is set, continuing (KernelGlobals may not match).'
         return $true
     }
 
     if ($kernelParts.Patch -ne $targetParts.Patch) {
-        Write-Warn2 ("ядро собрано для {0}, у вас {1} — отличается только patch-уровень, продолжаю (проверит пробный рендер)." -f $kernelVer, $blenderVer)
+        Write-Warn2 ("kernel built for {0}, this is {1}, only the patch level differs, continuing (the test render will tell)." -f $kernelVer, $blenderVer)
         return $true
     }
 
-    # Точная привязка: FileVersion у 5.3.0 и 5.3.1 одинаковая («5.3»), а Steam
-    # подменяет blender.exe молча. Хеш ловит такую подмену.
     $metaHash = ''
     if ($meta.PSObject.Properties.Name -contains 'blender_exe_sha256') {
         $metaHash = [string]$meta.blender_exe_sha256
@@ -346,16 +315,15 @@ function Test-KernelMeta($filesDir, $blenderVer, $exePath) {
             $exeHash = ''
         }
         if ($exeHash -and ($exeHash -ne $metaHash.ToLower())) {
-            Write-Warn2 ("blender.exe изменён после сборки ядра (похоже, Steam обновил Blender): {0}… против {1}… — если рендер даст артефакты, пересоберите ядро." -f $exeHash.Substring(0, 8), $metaHash.Substring(0, 8))
+            Write-Warn2 ("blender.exe changed after the kernel was built (Steam updated Blender?): {0}... against {1}... if the render shows artefacts, rebuild the kernel." -f $exeHash.Substring(0, 8), $metaHash.Substring(0, 8))
             return $true
         }
     }
 
-    Write-Info ("ядро собрано для этой версии Blender ({0})." -f $kernelVer)
+    Write-Info ("kernel built for this Blender version ({0})." -f $kernelVer)
     return $true
 }
 
-# ------------------------------------------------------------------ установка
 
 function Resolve-FilesDir {
     if ($FilesDir -and (Test-Path $FilesDir)) { return (Resolve-Path $FilesDir).Path }
@@ -370,27 +338,26 @@ function Resolve-FilesDir {
 function Invoke-Install($exePath) {
     $layout = Get-CyclesLayout $exePath
     if (-not $layout) {
-        Write-Err2 "не нашёл каталог циклов рядом с $exePath (ожидался <версия>\scripts\addons_core\cycles\lib)."
+        Write-Err2 "no Cycles folder next to $exePath (expected <version>\scripts\addons_core\cycles\lib)."
         return 2
     }
 
     $files = Resolve-FilesDir
     if (-not $files) {
-        Write-Err2 "рядом с установщиком нет файлов $ShimName и $KernelName (ожидались в .\files\)."
+        Write-Err2 "no $ShimName and $KernelName next to the installer (expected in .\files\)."
         return 2
     }
 
     $blenderVer = Get-BlenderVersion $exePath
     Write-Info "Blender:      $exePath"
-    Write-Info "версия:       $blenderVer (каталог $($layout.Version))"
-    Write-Info "циклы:        $($layout.Cycles)"
-    Write-Info "исходники:    $(if ($layout.HasSrc) { 'есть (нужны только для пересборки ядра)' } else { 'нет' })"
+    Write-Info "version:      $blenderVer (folder $($layout.Version))"
+    Write-Info "cycles:       $($layout.Cycles)"
+    Write-Info "sources:      $(if ($layout.HasSrc) { 'present (only needed to rebuild the kernel)' } else { 'missing' })"
 
-    # ядро привязано к версии Blender: чужая major/minor — отказ, patch — предупреждение
     if (-not (Test-KernelMeta $files $blenderVer $exePath)) { return 2 }
 
     if (-not $layout.HasHip) {
-        Write-Warn2 'в lib нет ни одного kernel_gfx*.fatbin.zst — похоже, это не сборка Cycles с HIP; ставим всё равно.'
+        Write-Warn2 'no kernel_gfx*.fatbin.zst in lib, this may not be a Cycles build with HIP, installing anyway.'
     }
 
     $shimDst = Join-Path $layout.Root $ShimName
@@ -401,20 +368,20 @@ function Invoke-Install($exePath) {
         [pscustomobject]@{ Src = (Join-Path $files $KernelName); Dst = $kernelDst }
     )
 
-    Write-Info 'план установки:'
+    Write-Info 'install plan:'
     foreach ($item in $plan) {
-        $state = if (Test-Path $item.Dst) { 'перезапись (старый файл в backup)' } else { 'новый файл' }
+        $state = if (Test-Path $item.Dst) { 'overwrite (old file to backup)' } else { 'new file' }
         Write-Info ("  {0} -> {1}  [{2}]" -f (Split-Path -Leaf $item.Src), $item.Dst, $state)
     }
 
     if ($DryRun) {
-        Write-Info 'режим -DryRun: ничего не меняю.'
+        Write-Info '-DryRun: nothing is changed.'
         return 0
     }
 
     if (-not (Test-Writable $layout.Root) -or -not (Test-Writable $layout.Lib)) {
         if (-not $Elevated) { Invoke-Elevated }
-        Write-Err2 'нет прав на запись в каталог Blender. Запустите установщик от имени администратора.'
+        Write-Err2 'no write access to the Blender folder. Run the installer as administrator.'
         return 3
     }
 
@@ -450,7 +417,6 @@ function Invoke-Install($exePath) {
             Copy-Item -Path $item.Dst -Destination $backupPath -Force
         }
         Copy-Item -Path $item.Src -Destination $item.Dst -Force
-        # повторная установка не должна плодить записи об одном и том же файле
         $kept = @($entries | Where-Object { $_.path -ne $item.Dst })
         $entries.Clear()
         foreach ($e in $kept) { [void]$entries.Add($e) }
@@ -461,14 +427,14 @@ function Invoke-Install($exePath) {
             newHash  = (Get-FileHashSafe $item.Dst)
             backup   = $backupPath
         })
-        Write-Info ("установлено: {0}" -f $item.Dst)
+        Write-Info ("installed: {0}" -f $item.Dst)
     }
 
     $manifest.files = $entries.ToArray()
     $manifest.installed = (Get-Date).ToString('s')
     Write-Manifest $layout.Root $manifest
 
-    Write-Info 'готово. Откат: тот же установщик с ключом -Revert.'
+    Write-Info 'done. To roll back, run the same installer with -Revert.'
 
     if (-not $NoVerify) {
         return (Invoke-Verify $exePath)
@@ -479,11 +445,10 @@ function Invoke-Install($exePath) {
 function Invoke-Verify($exePath) {
     $selftest = Join-Path $ScriptDir 'selftest.py'
     if (-not (Test-Path $selftest)) {
-        Write-Warn2 "нет selftest.py рядом с установщиком — пропускаю проверку."
+        Write-Warn2 "no selftest.py next to the installer, skipping the check."
         return 0
     }
 
-    # статус хука от прошлых запусков не должен выдаваться за текущий
     $statusPath = Get-HookStatusPath
     if (Test-Path $statusPath) { Remove-Item -LiteralPath $statusPath -Force -ErrorAction SilentlyContinue }
 
@@ -494,7 +459,7 @@ function Invoke-Verify($exePath) {
     $fail = 0
     $failLines = @()
 
-    Write-Info "проверка: пробный рендер на GPU (до $VerifyAttempts попыток; падение драйвера возможно только если хук release() не встал)..."
+    Write-Info "check: test render on the GPU (up to $VerifyAttempts attempts; a driver crash is possible only when the release() hook did not install)..."
     for ($i = 1; $i -le $VerifyAttempts; $i++) {
         if (Test-Path $tempOut) { Remove-Item $tempOut -Force }
         $env:CYCLESRX_SELFTEST_OUT = $tempOut
@@ -508,14 +473,14 @@ function Invoke-Verify($exePath) {
         if ($text -match 'CYCLESRX_RESULT: OK') {
             $ok++
             $line = ($text -split "`n" | Where-Object { $_ -match 'CYCLESRX_RESULT: OK' } | Select-Object -First 1)
-            Write-Info ("  попытка {0}: OK — {1}" -f $i, $line.Trim())
+            Write-Info ("  attempt {0}: OK, {1}" -f $i, $line.Trim())
         } elseif ($text -match 'EXCEPTION_ACCESS_VIOLATION') {
             $crash++
-            Write-Warn2 ("  попытка {0}: падение драйвера (amdhip64.dll) — известная гонка рантайма HIP 5.7" -f $i)
+            Write-Warn2 ("  attempt {0}: driver crash (amdhip64.dll), the known HIP 5.7 runtime race" -f $i)
         } else {
             $fail++
             $failLines += ($text -split "`n" | Where-Object { $_ -match 'CYCLESRX_RESULT|ERROR|Error' } | Select-Object -First 3)
-            Write-Warn2 ("  попытка {0}: не удалось" -f $i)
+            Write-Warn2 ("  attempt {0}: failed" -f $i)
             if (Test-Path $log) { Get-Content -Path $log -Tail 8 | ForEach-Object { Write-Host "      $_" } }
         }
         if ($ok -gt 0) { break }
@@ -523,8 +488,6 @@ function Invoke-Verify($exePath) {
 
     Write-Host ''
 
-    # Хук — единственный обход падений драйвера; если он не встал, установка
-    # остаётся (файлы валидны), но честно предупреждаем и пишем hook=off.
     $hookStatus = Read-HookStatus
     if ($hookStatus) {
         if ($hookStatus.installed -eq 1) { $hookState = 'on' } else { $hookState = 'off' }
@@ -533,57 +496,57 @@ function Invoke-Verify($exePath) {
     }
 
     if ($ok -gt 0) {
-        Write-Info "проверка пройдена: рендер на GPU отработал (успех с попытки $i из $VerifyAttempts)."
+        Write-Info "check passed: the GPU render worked (succeeded on attempt $i of $VerifyAttempts)."
         if ($crash -gt 0) {
-            Write-Warn2 ("замечено падений драйвера: {0}. Это ограничение драйверного HIP 5.7 на gfx803 — при рендере просто повторите запуск." -f $crash)
+            Write-Warn2 ("driver crashes seen: {0}. That is a limit of driver HIP 5.7 on gfx803; when a render crashes, run it again." -f $crash)
         }
         Write-Host ''
-        Write-Info 'дальше в Blender: Preferences -> System -> Cycles Render Devices -> HIP,'
-        Write-Info 'в Render Properties выставить Device = GPU Compute.'
+        Write-Info 'next in Blender: Preferences -> System -> Cycles Render Devices -> HIP,'
+        Write-Info 'then set Render Properties, Device = GPU Compute.'
         return 0
     }
 
     if ($fail -eq 0 -and $crash -gt 0) {
-        Write-Warn2 ("все {0} попыток упали в драйвере HIP (известная гонка на gfx803)." -f $crash)
-        Write-Warn2 'файлы при этом установлены — проверьте ещё раз: Install-CyclesRX.cmd -VerifyAttempts 8'
+        Write-Warn2 ("all {0} attempts crashed in the HIP driver (the known gfx803 race)." -f $crash)
+        Write-Warn2 'the files are installed anyway; check again with Install-CyclesRX.cmd -VerifyAttempts 8'
         return 0
     }
 
-    Write-Err2 "проверка не прошла. Диагностика:"
-    Write-Err2 "  1) лог шима: $env:TEMP\cyclesrx-hip.log"
-    Write-Err2 "  2) лог Blender: $log"
+    Write-Err2 "the check failed. Diagnostics:"
+    Write-Err2 "  1) shim log: $env:TEMP\cyclesrx-hip.log"
+    Write-Err2 "  2) Blender log: $log"
     foreach ($l in $failLines) { Write-Err2 ("  " + $l.Trim()) }
     return 4
 }
 
 function Invoke-Revert($exePath) {
     $layout = Get-CyclesLayout $exePath
-    if (-not $layout) { Write-Err2 'не нашёл каталог Cycles у этого Blender.'; return 2 }
+    if (-not $layout) { Write-Err2 'no Cycles folder in this Blender.'; return 2 }
 
     $manifest = Read-Manifest $layout.Root
     if (-not $manifest) {
-        Write-Info 'манифест не найден — откатывать нечего.'
+        Write-Info 'no manifest, nothing to roll back.'
         return 0
     }
 
     if (-not (Test-Writable $layout.Root)) {
         if (-not $Elevated) { Invoke-Elevated }
-        Write-Err2 'нет прав на запись в каталог Blender.'
+        Write-Err2 'no write access to the Blender folder.'
         return 3
     }
 
     foreach ($f in $manifest.files) {
         if (Test-Path $f.path) {
             Remove-Item -Path $f.path -Force
-            Write-Info ("удалено: {0}" -f $f.path)
+            Write-Info ("removed: {0}" -f $f.path)
         }
         if ($f.existed -and $f.backup -and (Test-Path $f.backup)) {
             Copy-Item -Path $f.backup -Destination $f.path -Force
             $restored = Get-FileHashSafe $f.path
             if ($f.oldHash -and $restored -ne $f.oldHash) {
-                Write-Warn2 ("  внимание: хэш восстановленного файла не совпал: {0}" -f $f.path)
+                Write-Warn2 ("  warning: the restored file hash does not match: {0}" -f $f.path)
             }
-            Write-Info ("восстановлено: {0}" -f $f.path)
+            Write-Info ("restored: {0}" -f $f.path)
         }
     }
 
@@ -591,32 +554,30 @@ function Invoke-Revert($exePath) {
     $revertedPath = Join-Path $layout.Root "$Marker\manifest.reverted.json"
     Move-Item -Path $manifestPath -Destination $revertedPath -Force -ErrorAction SilentlyContinue
 
-    # Если восстанавливать было нечего (все файлы были новыми) — убираем и следы установки.
     $backupDir = Join-Path $layout.Root (Join-Path $Marker 'backup')
     $hadBackups = (Test-Path $backupDir) -and ((Get-ChildItem -LiteralPath $backupDir -ErrorAction SilentlyContinue | Measure-Object).Count -gt 0)
     if (-not $hadBackups) {
         Remove-Item -LiteralPath (Join-Path $layout.Root $Marker) -Recurse -Force -ErrorAction SilentlyContinue
-        Write-Info 'следов установки не осталось.'
+        Write-Info 'no traces of the install left.'
     }
-    Write-Info 'Blender возвращён в исходное состояние (шима и ядра gfx803 больше нет).'
+    Write-Info 'Blender is back to its original state (no shim, no gfx803 kernel).'
     return 0
 }
 
-# ---------------------------------------------------------------------- вход
 
 $candidates = @(Find-BlenderCandidates)
 if ($candidates.Count -eq 0) {
-    Write-Err2 'Blender не найден автоматически. Укажите путь: Install-CyclesRX.cmd -Blender "C:\Program Files\Blender Foundation\Blender 5.3"'
+    Write-Err2 'Blender was not found automatically. Pass the folder: Install-CyclesRX.cmd -Blender "C:\Program Files\Blender Foundation\Blender 5.3"'
     exit 2
 }
 
 $exe = $candidates[0]
 if ($candidates.Count -gt 1 -and -not $Blender) {
-    Write-Info 'найдено несколько установок Blender:'
+    Write-Info 'several Blender installs found:'
     for ($i = 0; $i -lt $candidates.Count; $i++) {
-        Write-Info ("  [{0}] {1}  (версия {2})" -f ($i + 1), $candidates[$i], (Get-BlenderVersion $candidates[$i]))
+        Write-Info ("  [{0}] {1}  (version {2})" -f ($i + 1), $candidates[$i], (Get-BlenderVersion $candidates[$i]))
     }
-    $answer = Read-Host 'номер установки (Enter = первая)'
+    $answer = Read-Host 'install number (Enter for the first)'
     if ($answer) {
         $idx = [int]$answer - 1
         if ($idx -ge 0 -and $idx -lt $candidates.Count) { $exe = $candidates[$idx] }

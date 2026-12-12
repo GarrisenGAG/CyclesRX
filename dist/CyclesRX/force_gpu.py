@@ -1,15 +1,14 @@
-"""Принудительно перевести сцену на Cycles + GPU (HIP) перед рендером.
+"""Force the scene onto Cycles with the HIP GPU before rendering.
 
-Запускается как `blender -b file.blend --python force_gpu.py`. Если HIP-устройства
-нет, сцена останется на CPU — рендер всё равно выполнится.
+Run as `blender -b file.blend --python force_gpu.py`. Without a HIP device the
+scene stays on the CPU and the render still happens.
 
-Переменные: CYCLESRX_RENDER_SAMPLES — переопределить число сэмплов.
+Environment: CYCLESRX_RENDER_SAMPLES sets the sample count.
 """
 
 import os
 
 import bpy
-
 
 def cycles_prefs():
     addons = bpy.context.preferences.addons
@@ -20,7 +19,6 @@ def cycles_prefs():
         if mod.module.endswith("cycles"):
             return mod.preferences
     return None
-
 
 scene = bpy.context.scene
 scene.render.engine = "CYCLES"
@@ -41,7 +39,7 @@ if prefs is not None:
         d.use = d.type == "HIP"
     scene.cycles.device = "GPU" if hip else "CPU"
     print("CYCLESRX_RENDER: engine=CYCLES device=%s (%s)"
-          % (scene.cycles.device, hip[0].name if hip else "нет HIP"))
+          % (scene.cycles.device, hip[0].name if hip else "no HIP"))
 else:
     scene.cycles.device = "CPU"
-    print("CYCLESRX_RENDER: engine=CYCLES device=CPU (аддон cycles не найден)")
+    print("CYCLESRX_RENDER: engine=CYCLES device=CPU (the cycles addon is missing)")
