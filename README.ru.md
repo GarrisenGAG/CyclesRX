@@ -15,13 +15,22 @@ ROCm ещё в версии 4.5, а из LLVM — в 18-й.
 §12.8. Прежний страховочный вариант `work/render-retry.bat` (повторы в отдельных
 процессах) остаётся рабочим и ничего не ломает.
 
-**Cycles в обычном Blender 5.3 — тоже работает**: `dist\CyclesRX\Install-CyclesRX.cmd`
-находит установленный Blender, добавляет шим HIP 6 → драйверный HIP 5.7 и ядро
-`kernel_gfx803.fatbin.zst`, проверяет пробным рендером и умеет полностью
-откатиться. `blender.exe` не модифицируется. Подробности —
+**Cycles в обычном Blender 5.3 — тоже работает.** Есть два пути:
+`CyclesRX-Setup-1.0.0.exe` из [релизов](https://github.com/GarrisenGAG/CyclesRX/releases)
+(один файл, внутри уже лежат шим и ядро; сам находит Blender, ставит, удаляет,
+по галочке снимает гейт вьюпортного interop с копией `blender.exe.cyclesrx-orig`)
+и переносной `dist\CyclesRX\Install-CyclesRX.cmd` из архива, который печатает план,
+делает пробный рендер и умеет `-Revert`. `blender.exe` не меняется, если не
+трогать галочку `Patch interop`. Подробности —
 [docs/09-blender-integration.md](docs/09-blender-integration.md).
 
 ## Быстрый старт: Blender
+
+Проще всего: скачать `CyclesRX-Setup-1.0.0.exe` из релизов, запустить и нажать
+`Install` (путь подставится сам, второй клик нужен только для удаления или для
+установки поверх другой версии Blender).
+
+Переносной путь из архива:
 
 ```bat
 rem собрать комплект (один раз; нужны MSVC и toolchain из этого репозитория)

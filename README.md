@@ -8,8 +8,9 @@ Adrenalin driver is still HIP 5.7, and that runtime still executes gfx803 code
 objects — I checked that before writing anything else. CyclesRX is what came
 out of it: a small `amdhip64_6.dll` that translates what Blender's Cycles asks
 for into what the driver exposes, plus a Cycles kernel compiled for gfx803.
-Blender itself is not modified. Two files are added, and the installer can
-remove them again.
+Blender itself is not modified: two files are added, and the installer can
+remove them again. One optional switch also rewrites a gate inside
+`blender.exe`, and it keeps a copy of the original to undo that.
 
 Tested on one machine: RX 580 2048SP (gfx803), Windows 11 build 26200, Adrenalin
 31.0.21925.1001 (HIP 5.7), Blender 5.3.1 from Steam. Every number below was
@@ -88,21 +89,31 @@ Render-Retry.cmd scene.blend out.png 6
   version (`5.3`) is identical across patch releases.
 - A Steam install or a regular one. The installer checks Steam libraries,
   `Program Files`, the registry and `PATH`.
+- Nothing else for the exe: it is .NET Framework 4.x, which ships with Windows
+  10 and 11.
 
 ## Install
 
-1. Download `CyclesRX-0.2.0.zip` from
-   [Releases](https://github.com/GarrisenGAG/CyclesRX/releases) and unpack it
-   anywhere.
-2. Run `Install-CyclesRX.cmd`. It finds Blender, prints what it is going to do,
-   copies the two files and runs a test render on the GPU. `-DryRun` shows the
-   plan without changing anything; `-Blender "<path>"` points it at a specific
-   installation.
-3. In Blender: `Preferences → System → Cycles Render Devices → HIP`, then set
-   `Render Properties → Device → GPU Compute`.
+Get it from [Releases](https://github.com/GarrisenGAG/CyclesRX/releases).
 
-To remove it: `Install-CyclesRX.cmd -Revert`. The installer keeps a manifest and
-backups in `<Blender>\.cyclesrx`, so this puts the original files back.
+`CyclesRX-Setup-1.0.0.exe` is one file with the kernel and the shim inside. Run
+it, look at the path it found, press `Install`. The window has one path field:
+it is filled with the Blender that was found, and you can type or pick another
+folder. `Patch interop` is off by default and removes the viewport interop gate
+in `blender.exe`, leaving `blender.exe.cyclesrx-orig` next to it to undo that.
+`Remove` needs a second click, then the original files come back from
+`<Blender>\.cyclesrx\backup`.
+
+For scripted runs the same exe takes `/install`, `/uninstall` and `/selftest`.
+
+`CyclesRX-1.0.0.zip` holds the same payload plus the PowerShell installer if you
+want to read the scripts: `Install-CyclesRX.cmd` finds Blender, prints the plan,
+copies the two files and renders a test frame. `-DryRun` shows the plan without
+touching anything, `-Blender "<path>"` points it at one installation, `-Revert`
+puts everything back.
+
+Then in Blender: `Preferences → System → Cycles Render Devices → HIP`, and
+`Render Properties → Device → GPU Compute`.
 
 What gets added:
 
@@ -111,8 +122,9 @@ What gets added:
 <Blender>\<version>\scripts\addons_core\cycles\lib\kernel_gfx803.fatbin.zst
 ```
 
-`blender.exe` and the other nineteen `kernel_gfx*.fatbin.zst` files are not
-touched. The installer does need write access to the Blender directory, so a
+`blender.exe` and the other nineteen `kernel_gfx*.fatbin.zst` files are
+untouched, unless you tick `Patch interop`, which rewrites one function and keeps
+the copy. The installer needs write access to the Blender directory, so a
 `Program Files` install will ask for elevation.
 
 ## How it works
@@ -181,6 +193,7 @@ docs/                     how it works, compatibility, build instructions
 patches/cycles-gfx803/    five patches for a standalone Cycles 5.3 build
 tools/cyclesrx/           installer, self-test, soaks, retry wrapper, diagnostics
 tools/cyclesrx/hip_shim/  shim sources and the generator for its export tables
+tools/setup/              GUI installer: Setup.cs, manifest, build script
 tools/toolchain/hipcc/    hipcc wrapper used for kernel builds
 bench/                    minimal probes that isolate a rendering defect
 ```
