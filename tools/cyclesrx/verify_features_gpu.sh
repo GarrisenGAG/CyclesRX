@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Проверка набора функций Cycles на GPU с повторами (драйвер gfx803 падает ~50%).
+# Проверка набора функций Cycles на GPU с повторами (падения возможны только если
+# хук release() не установился — см. %TEMP%\cyclesrx-hook.status).
 #
 #   bash tools/cyclesrx/verify_features_gpu.sh [попыток]
 #
@@ -34,7 +35,7 @@ for i in $(seq 1 "$N"); do
     exit 0
   fi
   if grep -q "EXCEPTION_ACCESS_VIOLATION" "$log"; then
-    echo "попытка $i: падение драйвера (ожидаемо, ~50%)"
+    echo "попытка $i: падение драйвера (проверьте статус хука release())"
   else
     echo "попытка $i: FAIL"
     grep -a "CYCLESRX_RESULT\|Error\|Traceback" "$log" | head -5
