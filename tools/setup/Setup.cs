@@ -1,14 +1,4 @@
-// CyclesRX Setup — графический установщик/патчер/удалятор для gfx803-комплекта.
-//
-// Один exe, внутри лежат ядро kernel_gfx803.fatbin.zst, мета и шим amdhip64_6.dll.
-// Умеет: найти установленный Blender, поставить комплект, снять его, а по желанию
-// снять апстримный гейт HIP-GL interop в blender.exe (обратимо).
-//
-// Есть тихий режим для тестов и CI:
-//   CyclesRX-Setup.exe /selftest [каталог]
-//   CyclesRX-Setup.exe /install <каталог> [/force] [/patch] [/quiet]
-//   CyclesRX-Setup.exe /uninstall <каталог> [/quiet]
-// Коды возврата: 0 — успех, 2 — отказ (версия/мета), 3 — ошибка ввода-вывода.
+
 
 using System;
 using System.Collections.Generic;
@@ -44,8 +34,6 @@ static class Program
     }
 }
 
-/* ------------------------------------------------------------------ payload */
-
 static class Payload
 {
     public const string KernelFile = "kernel_gfx803.fatbin.zst";
@@ -60,7 +48,7 @@ static class Payload
         {
             if (s == null)
             {
-                throw new InvalidOperationException("в exe нет ресурса " + resource);
+                throw new InvalidOperationException("missing embedded resource " + resource);
             }
             using (MemoryStream ms = new MemoryStream())
             {
@@ -81,7 +69,7 @@ static class Payload
         }
     }
 
-    /* Мета — маленький JSON, полноценный парсер не нужен: берём два поля. */
+    
     public static string MetaField(string name)
     {
         Match m = Regex.Match(MetaText, "\"" + name + "\"\\s*:\\s*\"([^\"]*)\"");
@@ -89,15 +77,13 @@ static class Payload
     }
 }
 
-/* ------------------------------------------------------------------ blender */
-
 class BlenderInstall
 {
-    public string Root;      // каталог с blender.exe
-    public string Exe;       // <root>\blender.exe
-    public string Version;   // FileVersion, как его показывает установщик
-    public string VersionDir;// <root>\<версия>
-    public string Lib;       // ...\scripts\addons_core\cycles\lib
+    public string Root;      
+    public string Exe;       
+    public string Version;   
+    public string VersionDir;
+    public string Lib;       
 
     public bool IsComplete { get { return Exe != null && Lib != null; } }
     public string Display { get { return Root + "  (Blender " + (Version ?? "?") + ")"; } }
@@ -241,11 +227,6 @@ static class Locator
     }
 }
 
-/* ------------------------------------------------------------------ patcher */
-
-/* Снимает апстримный гейт HIP-GL interop в готовом blender.exe.
- * Функция HIPDevice::should_use_graphics_interop скомпилирована как «всегда false»,
- * её пролог и заменяется на проверку типа устройства. Обратимо: копия рядом. */
 static class Patcher
 {
     static readonly byte[] Sig = Hex(
@@ -324,17 +305,17 @@ static class Patcher
             long dummy;
             if (IsPatched(data, out dummy))
             {
-                log("blender.exe уже пропатчен, шаг пропущен");
+                log("blender.exe is already patched, step skipped");
                 return -1;
             }
             throw new InvalidOperationException(
-                "сигнатура функции не найдена: это другая сборка Blender");
+                "function signature not found: this is a different Blender build");
         }
         string backup = BackupPath(exe);
         if (!File.Exists(backup))
         {
             File.Copy(exe, backup);
-            log("копия blender.exe: " + backup);
+            log("blender.exe backup: " + backup);
         }
         Array.Copy(PatchBytes, 0, data, off, PatchBytes.Length);
         using (FileStream f = new FileStream(exe, FileMode.Open, FileAccess.Write, FileShare.Read))
@@ -342,7 +323,7 @@ static class Patcher
             f.Position = off;
             f.Write(data, (int)off, PatchBytes.Length);
         }
-        log("interop-гейт снят (смещение 0x" + off.ToString("X") + ")");
+        log("interop gate patched at 0x" + off.ToString("X"));
         return off;
     }
 
@@ -351,17 +332,15 @@ static class Patcher
         string backup = BackupPath(exe);
         if (!File.Exists(backup))
         {
-            log("копии blender.exe нет, патч откатывать нечем");
+            log("no blender.exe backup, nothing to revert");
             return false;
         }
         File.Copy(backup, exe, true);
         File.Delete(backup);
-        log("blender.exe восстановлен из копии");
+        log("blender.exe restored from backup");
         return true;
     }
 }
-
-/* ------------------------------------------------------------------ installer */
 
 static class Setup
 {
@@ -402,23 +381,23 @@ static class Setup
             && File.Exists(Path.Combine(b.Lib, Payload.KernelFile));
     }
 
-    /* Возвращает предупреждение или null, если мета сходится с этой сборкой. */
+    
     public static string MetaWarning(BlenderInstall b)
     {
         string want = Payload.MetaField("blender_version");
         string wantHash = Payload.MetaField("blender_exe_sha256");
         string have = b.Version;
         if (want == null) return null;
-        if (have == null) return "версию blender.exe прочитать не удалось";
+        if (have == null) return "cannot read the blender.exe version";
         if (have == want) return null;
 
-        // 5.3 против 5.3.1: разные сборки, но FileVersion у них совпадает,
-        // поэтому patch-уровень считаем совместимым и только предупреждаем.
+        
+        
         if (have.StartsWith(want + ".") || want.StartsWith(have + "."))
         {
-            return "ядро собрано для " + want + ", у вас " + have + " (отличается patch-уровень)";
+            return "kernel built for " + want + ", found " + have + " (patch level differs)";
         }
-        return "ядро собрано для " + want + ", у вас " + have;
+        return "kernel built for " + want + ", found " + have;
     }
 
     public static void Install(BlenderInstall b, bool patch, bool force,
@@ -427,18 +406,18 @@ static class Setup
         if (!b.IsComplete)
         {
             throw new InvalidOperationException(
-                "в каталоге нет Cycles (ожидался <версия>\\scripts\\addons_core\\cycles\\lib)");
+                "no Cycles in this folder (expected <version>\\scripts\\addons_core\\cycles\\lib)");
         }
         string warn = MetaWarning(b);
         if (warn != null && !force)
         {
-            throw new InvalidOperationException("версия не совпала: " + warn);
+            throw new InvalidOperationException("version mismatch: " + warn);
         }
-        if (warn != null) log("внимание: " + warn);
+        if (warn != null) log("warning: " + warn);
 
         if (!Writable(b.Root) || !Writable(b.Lib))
         {
-            throw new UnauthorizedAccessException("нет прав на запись в " + b.Root);
+            throw new UnauthorizedAccessException("no write access to " + b.Root);
         }
 
         Directory.CreateDirectory(BackupDir(b.Root));
@@ -466,7 +445,7 @@ static class Setup
             }
             catch (Exception ex)
             {
-                log("патч не применён: " + ex.Message);
+                log("patch not applied: " + ex.Message);
                 manifest.Add("patched=0");
             }
         }
@@ -474,7 +453,7 @@ static class Setup
 
         File.WriteAllLines(Path.Combine(MarkerDir(b.Root), MarkerIni), manifest.ToArray(), Encoding.UTF8);
         progress(100);
-        log("готово: комплект стоит в " + b.Root);
+        log("done, installed into " + b.Root);
     }
 
     static void CopyWithBackup(string root, string dst, byte[] content, List<string> manifest, Action<string> log)
@@ -485,11 +464,11 @@ static class Setup
             string oldHash = Sha256(dst);
             backup = Path.Combine(BackupDir(root), Path.GetFileName(dst) + "." + oldHash.Substring(0, 8) + ".bak");
             if (!File.Exists(backup)) File.Copy(dst, backup);
-            log("перезаписан " + Path.GetFileName(dst) + " (копия: " + Path.GetFileName(backup) + ")");
+            log("replaced " + Path.GetFileName(dst) + " (backup: " + Path.GetFileName(backup) + ")");
         }
         else
         {
-            log("добавлен " + Path.GetFileName(dst));
+            log("added " + Path.GetFileName(dst));
         }
         File.WriteAllBytes(dst, content);
         manifest.Add("file=" + dst + "|" + (backup ?? "") + "|" + Sha256(dst));
@@ -514,11 +493,11 @@ static class Setup
         if (b != null && Directory.Exists(MarkerDir(b.Root)))
         {
             try { Directory.Delete(MarkerDir(b.Root), true); }
-            catch (Exception ex) { log("не удалось удалить " + MarkerDir(b.Root) + ": " + ex.Message); }
+            catch (Exception ex) { log("cannot delete " + MarkerDir(b.Root) + ": " + ex.Message); }
         }
         progress(100);
-        if (!removed) log("удалять было нечего");
-        else log("комплект снят");
+        if (!removed) log("nothing to remove");
+        else log("bundle removed");
     }
 
     static bool RemoveOne(string dir, string name, string root, Action<string> log)
@@ -530,12 +509,12 @@ static class Setup
         if (backup != null)
         {
             File.Copy(backup, dst, true);
-            log("восстановлен " + name + " из копии");
+            log("restored " + name + " from backup");
         }
         else
         {
             File.Delete(dst);
-            log("удалён " + name);
+            log("removed " + name);
         }
         return true;
     }
@@ -550,8 +529,6 @@ static class Setup
         return files[files.Length - 1];
     }
 }
-
-/* ------------------------------------------------------------------ cli */
 
 static class Cli
 {
@@ -573,7 +550,7 @@ static class Cli
                     : Locator.FindAll();
                 if (list.Count == 0)
                 {
-                    Console.WriteLine("Blender не найден");
+                    Console.WriteLine("Blender not found");
                     return 2;
                 }
                 foreach (BlenderInstall b in list)
@@ -598,7 +575,7 @@ static class Cli
                 BlenderInstall b = BlenderInstallOrNull(dir);
                 if (b == null)
                 {
-                    Console.WriteLine("не найден Blender: " + (dir ?? "(путь не задан)"));
+                    Console.WriteLine("Blender not found: " + (dir ?? "(no path given)"));
                     return 2;
                 }
                 Action<string> log = delegate(string s) { Console.WriteLine("  " + s); };
@@ -608,12 +585,12 @@ static class Cli
                 return 0;
             }
 
-            Console.WriteLine("команды: /selftest [dir] | /install <dir> [/force] [/patch] | /uninstall <dir>");
+            Console.WriteLine("commands: /selftest [dir] | /install <dir> [/force] [/patch] | /uninstall <dir>");
             return 2;
         }
         catch (Exception ex)
         {
-            Console.WriteLine("ошибка: " + ex.Message);
+            Console.WriteLine("error: " + ex.Message);
             return 3;
         }
     }
@@ -630,8 +607,6 @@ static class Cli
         return dir == null ? null : Locator.Probe(dir);
     }
 }
-
-/* ------------------------------------------------------------------ gui */
 
 class MainForm : Form
 {
@@ -651,21 +626,21 @@ class MainForm : Form
 
     public MainForm()
     {
-        Text = Payload.AppTitle + " — установка в Blender";
+        Text = Payload.AppTitle + ": install into Blender";
         ClientSize = new Size(660, 520);
         MinimumSize = new Size(660, 520);
         StartPosition = FormStartPosition.CenterScreen;
         Font = new Font("Segoe UI", 9f);
 
         Label title = new Label();
-        title.Text = "CyclesRX: Cycles на gfx803 (Polaris) в Blender 5.3";
+        title.Text = "CyclesRX: Cycles on gfx803 (Polaris) in Blender 5.3";
         title.Font = new Font("Segoe UI", 12f, FontStyle.Bold);
         title.SetBounds(16, 12, 620, 26);
         Controls.Add(title);
 
         Label sub = new Label();
-        sub.Text = "Ставит два файла: шим HIP 6 → HIP 5.7 и собранное ядро Cycles. " +
-                   "По желанию снимает гейт вьюпортного interop в blender.exe.";
+        sub.Text = "Installs two files: the HIP 6 to HIP 5.7 shim and a prebuilt Cycles kernel. " +
+                   "Optionally removes the viewport interop gate from blender.exe.";
         sub.SetBounds(16, 40, 620, 36);
         Controls.Add(sub);
 
@@ -674,21 +649,21 @@ class MainForm : Form
         gb.SetBounds(16, 84, 628, 150);
         Controls.Add(gb);
 
-        Label l1 = new Label(); l1.Text = "Найденные:"; l1.SetBounds(14, 24, 80, 20); gb.Controls.Add(l1);
+        Label l1 = new Label(); l1.Text = "Found:"; l1.SetBounds(14, 24, 80, 20); gb.Controls.Add(l1);
         cbFound.SetBounds(100, 21, 400, 24);
         cbFound.DropDownStyle = ComboBoxStyle.DropDownList;
         cbFound.SelectedIndexChanged += delegate { if (cbFound.SelectedItem != null) { tbPath.Text = cbFound.SelectedItem.ToString().Split(new string[] { "  (" }, StringSplitOptions.None)[0]; } };
         gb.Controls.Add(cbFound);
-        btnRescan.Text = "Найти";
+        btnRescan.Text = "Scan";
         btnRescan.SetBounds(510, 20, 100, 26);
         btnRescan.Click += delegate { Scan(); };
         gb.Controls.Add(btnRescan);
 
-        Label l2 = new Label(); l2.Text = "Путь:"; l2.SetBounds(14, 60, 80, 20); gb.Controls.Add(l2);
+        Label l2 = new Label(); l2.Text = "Path:"; l2.SetBounds(14, 60, 80, 20); gb.Controls.Add(l2);
         tbPath.SetBounds(100, 57, 400, 24);
         tbPath.TextChanged += delegate { Recheck(); };
         gb.Controls.Add(tbPath);
-        btnBrowse.Text = "Обзор…";
+        btnBrowse.Text = "Browse...";
         btnBrowse.SetBounds(510, 56, 100, 26);
         btnBrowse.Click += delegate { Browse(); };
         gb.Controls.Add(btnBrowse);
@@ -697,26 +672,26 @@ class MainForm : Form
         lbStatus.ForeColor = Color.FromArgb(80, 80, 80);
         gb.Controls.Add(lbStatus);
 
-        chkPatch.Text = "Снять гейт вьюпортного interop в blender.exe (обратимо)";
+        chkPatch.Text = "Remove the viewport interop gate from blender.exe (reversible)";
         chkPatch.SetBounds(16, 244, 500, 22);
         Controls.Add(chkPatch);
 
-        btnInstall.Text = "Установить";
+        btnInstall.Text = "Install";
         btnInstall.SetBounds(16, 276, 150, 34);
         btnInstall.Click += delegate { Run(true); };
         Controls.Add(btnInstall);
 
-        btnRemove.Text = "Удалить";
+        btnRemove.Text = "Remove";
         btnRemove.SetBounds(176, 276, 150, 34);
         btnRemove.Click += delegate { Run(false); };
         Controls.Add(btnRemove);
 
-        btnElevate.Text = "От администратора";
+        btnElevate.Text = "As administrator";
         btnElevate.SetBounds(336, 276, 150, 34);
         btnElevate.Click += delegate { Elevate(); };
         Controls.Add(btnElevate);
 
-        btnClose.Text = "Закрыть";
+        btnClose.Text = "Close";
         btnClose.SetBounds(496, 276, 148, 34);
         btnClose.Click += delegate { Close(); };
         Controls.Add(btnClose);
@@ -745,7 +720,7 @@ class MainForm : Form
             cbFound.SelectedIndex = 0;
             tbPath.Text = list[0].Root;
         }
-        Append("найдено установок Blender: " + list.Count);
+        Append("Blender installs found: " + list.Count);
         Recheck();
     }
 
@@ -753,7 +728,7 @@ class MainForm : Form
     {
         using (FolderBrowserDialog d = new FolderBrowserDialog())
         {
-            d.Description = "Каталог Blender (там, где blender.exe)";
+            d.Description = "Blender folder (the one with blender.exe)";
             if (tbPath.Text.Length > 0 && Directory.Exists(tbPath.Text)) d.SelectedPath = tbPath.Text;
             if (d.ShowDialog(this) == DialogResult.OK)
             {
@@ -767,7 +742,7 @@ class MainForm : Form
         current = Locator.Probe(tbPath.Text);
         if (current == null)
         {
-            lbStatus.Text = "Blender не найден по этому пути";
+            lbStatus.Text = "No Blender at this path";
             lbStatus.ForeColor = Color.Firebrick;
             btnInstall.Enabled = false;
             btnRemove.Enabled = false;
@@ -776,11 +751,11 @@ class MainForm : Form
         string warn = Setup.MetaWarning(current);
         bool installed = Setup.Installed(current);
         StringBuilder sb = new StringBuilder();
-        sb.Append("Blender " + (current.Version ?? "?") + ", ядро в комплекте: " +
+        sb.Append("Blender " + (current.Version ?? "?") + ", bundle kernel: " +
                   (Payload.MetaField("blender_version") ?? "?"));
-        if (warn != null) sb.Append("\r\nВнимание: " + warn);
-        else sb.Append("\r\nВерсия совпадает с метой ядра");
-        sb.Append(installed ? ", комплект уже стоит" : ", комплекта нет");
+        if (warn != null) sb.Append("\r\nWarning: " + warn);
+        else sb.Append("\r\nVersion matches the kernel metadata");
+        sb.Append(installed ? ", bundle installed" : ", bundle not installed");
         lbStatus.Text = sb.ToString();
         lbStatus.ForeColor = warn == null ? Color.DarkGreen : Color.DarkOrange;
         btnInstall.Enabled = current.IsComplete;
@@ -798,15 +773,15 @@ class MainForm : Form
         if (install)
         {
             string warn = Setup.MetaWarning(current);
-            string q = "Установить комплект в:\r\n" + current.Root;
-            if (warn != null) q += "\r\n\r\n" + warn + "\r\nПродолжить всё равно?";
+            string q = "Install the bundle into:\r\n" + current.Root;
+            if (warn != null) q += "\r\n\r\n" + warn + "\r\nContinue anyway?";
             if (MessageBox.Show(this, q, Payload.AppTitle,
                 MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return;
         }
         else
         {
-            if (MessageBox.Show(this, "Удалить комплект из:\r\n" + current.Root +
-                "\r\n\r\nФайлы, которые были до установки, вернутся из копий.",
+            if (MessageBox.Show(this, "Remove the bundle from:\r\n" + current.Root +
+                "\r\n\r\nFiles replaced by the install come back from the backup copies.",
                 Payload.AppTitle, MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return;
         }
 
@@ -819,11 +794,11 @@ class MainForm : Form
         }
         catch (UnauthorizedAccessException)
         {
-            Append("нет прав на запись. Нажмите «От администратора» и повторите.");
+            Append("No write access. Use As administrator and try again.");
         }
         catch (Exception ex)
         {
-            Append("ошибка: " + ex.Message);
+            Append("error: " + ex.Message);
         }
         finally
         {
@@ -863,7 +838,7 @@ class MainForm : Form
         }
         catch (Exception ex)
         {
-            Append("не удалось перезапуститься от администратора: " + ex.Message);
+            Append("cannot restart elevated: " + ex.Message);
         }
     }
 }

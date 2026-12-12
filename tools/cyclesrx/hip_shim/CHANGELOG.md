@@ -1,65 +1,69 @@
-# Журнал изменений шима (`amdhip64_6.dll`)
+# Shim changelog (`amdhip64_6.dll`)
 
-## 1.2 — 2026-12-12 (вечер)
+## 1.2, 2026-12-12 (evening)
 
-- Interop-вызовы теперь видны в журнале. `hipGraphicsGLRegisterBuffer` (с
-  буфером и флагами), `hipGraphicsMapResources`, `UnmapResources`,
-  `RegisterImage` и `hipGLGetDevices` пишут строку `interop: <имя> -> rc=N`,
-  первые восемь вызовов. По ней и выяснилось, что вьюпорт Blender доходит до
-  регистрации PBO и получает от драйвера `rc=1`.
-- Добавлен экспериментальный путь B против утечки `release()`
-  (`CYCLESRX_HIP_LEAK_FIX=1`, по умолчанию выключен). При пропуске он ищет
-  ребёнка по vtable соседа и refcount 1. Проверили, не сработало: кандидатов
-  121–123, обратной ссылки на контейнер у соседа нет. Код оставили как
-  диагностику, в статус-файле появился счётчик `recovered=`.
-- `rx_log` больше не `static`: он нужен сгенерированным форвардерам.
+- Interop calls show up in the log now. `hipGraphicsGLRegisterBuffer` (with the
+  buffer and flags), `hipGraphicsMapResources`, `UnmapResources`,
+  `RegisterImage` and `hipGLGetDevices` write `interop: <name> -> rc=N`, first
+  eight calls. That log is how the Blender viewport turned out to reach PBO
+  registration and get `rc=1` from the driver.
+- Added the experimental path B for the `release()` leak
+  (`CYCLESRX_HIP_LEAK_FIX=1`, off by default). On a skip it looks for the child
+  by the neighbour vtable and refcount 1. It did not fire: 121 to 123
+  candidates, and the neighbour holds no back reference to the container. The
+  code stays as a diagnostic, and the status file gained a `recovered=` counter.
+- `rx_log` is no longer `static`: the generated forwarders need it.
 
-## 1.1 — 2026-12-12
+## 1.1, 2026-12-12
 
-**Добавлено**
+Added
 
-- Режим диагностики `CYCLESRX_HIP_HOOK_DIAG=1`: шлюз `release()` теперь
-  сохраняет регистры вызывающего (через `r11`-скретч, без правки стека), а
-  обработчик при пропуске печатает стек с модульными смещениями, регистры и
-  массив детей. Помогло локализовать утечку: `release()` зовут из деструктора
-  `amdhip64+0x3BED90` (`mov rcx,[r14+rax*8]; call release`), в массиве порчен
-  `slot[0]` = `0x<hi32>00000000`. Подробности — `docs/12`, «З4, диагностика
-  12 декабря». В обычном режиме (`DIAG` не задан) поведение не меняется.
+- Diagnostic mode `CYCLESRX_HIP_HOOK_DIAG=1`: the `release()` gate saves the
+  caller registers (through an `r11` scratch, the stack is left alone), and on a
+  skip the handler prints the stack with module offsets, the registers and the
+  child array. That is what localised the leak: `release()` is called from the
+  destructor at `amdhip64+0x3BED90` (`mov rcx,[r14+rax*8]; call release`), and
+  `slot[0]` in the array is always `0x<hi32>00000000`. Details in `docs/12`,
+  the 12 December diagnostics section. With `DIAG` unset the behaviour is
+  unchanged.
 
-## 1.0 — 2026-12-09
+## 1.0, 2026-12-09
 
-Проверено на: Windows 11 26200, RX 580 2048SP (gfx803), драйвер 31.0.21925.1001
+Tested on: Windows 11 26200, RX 580 2048SP (gfx803), driver 31.0.21925.1001
 (`amdhip64.dll` 10.0.3584.0), Blender 5.3.1.
 
-**Исправлено**
+Fixed
 
-- **Падение на выходе после успешного рендера** (`EXCEPTION_ACCESS_VIOLATION`,
-  execute по адресу шлюза, модуля нет). Причина: hipew на выходе делает
-  `FreeLibrary(шим)`, после чего драйвер ещё доигрывает teardown и зовёт
-  `release()`; патч прыгал в уже освобождённый код шима. Теперь шим закрепляется
-  в процессе (`GET_MODULE_HANDLE_EX_FLAG_PIN`), а при выгрузке исходные байты
-  `release()` восстанавливаются. Серия 12/12 — код возврата 0.
-- `AddDllDirectory` получал `char*` вместо `PCWSTR` (C4133): каталог рантайма
-  из `CYCLESRX_HIP_RUNTIME` фактически не добавлялся в поиск зависимостей.
+- Crash on exit after a successful render (`EXCEPTION_ACCESS_VIOLATION`,
+  execute at the gate address, no module). Cause: hipew calls
+  `FreeLibrary(shim)` on exit, the driver then finishes its teardown and calls
+  `release()`, and the patch jumped into shim code that was already unloaded.
+  The shim now pins itself in the process (`GET_MODULE_HANDLE_EX_FLAG_PIN`), and
+  on unload the original `release()` bytes are restored. A 12 out of 12 series
+  returned 0.
+- `AddDllDirectory` received a `char*` instead of `PCWSTR` (C4133), so the
+  runtime folder from `CYCLESRX_HIP_RUNTIME` was never actually added to the
+  dependency search.
 
-**Изменено**
+Changed
 
-- Хук `release()` ставится **по отпечатку** (48 байт, уникальны в `.text`), а не
-  по жёсткому `+0x3A8D60`. На проверенной сборке находится тот же адрес; на
-  другой — хук не ставится, пишется статус `match=missing|ambiguous`.
-- Статус в `%TEMP%\cyclesrx-hook.status` (`installed/offset/match/skipped`);
-  его читают установщик и соак утечки. Экспорт `CyclesRxGetHookStats` — для
-  замеров изнутри процесса.
-- Загрузка драйвера — только по абсолютному пути `%SystemRoot%\System32\amdhip64.dll`
-  с проверкой «это не я»: шим можно называть `amdhip64.dll` (standalone), рекурсии
-  больше нет.
-- Эмуляция `kernel_gpu_prefix_sum` (`CYCLESRX_HIP_EMU_PREFIX`) убрана из сборки:
-  эксперимент показал, что падения она не убирает (24 запуска: 9 успехов,
-  15 падений). Код остался под `-DCYCLESRX_ENABLE_EMU` для диагностики.
+- The `release()` hook is placed by fingerprint (48 bytes, unique in `.text`)
+  instead of the hard coded `+0x3A8D60`. On the tested build it lands on the same
+  address; on another one the hook is not installed and the status reads
+  `match=missing|ambiguous`.
+- Status in `%TEMP%\cyclesrx-hook.status` (`installed/offset/match/skipped`),
+  read by the installer and the leak soak. The export `CyclesRxGetHookStats` is
+  for measurements from inside the process.
+- The driver is loaded only by the absolute path
+  `%SystemRoot%\System32\amdhip64.dll` with a "this is not me" check, so the shim
+  can be named `amdhip64.dll` (standalone) without recursing.
+- The `kernel_gpu_prefix_sum` emulation (`CYCLESRX_HIP_EMU_PREFIX`) is out of the
+  build: the experiment showed it does not stop the crashes (24 runs, 9 fine, 15
+  crashed). The code stays behind `-DCYCLESRX_ENABLE_EMU` for diagnostics.
 
-## 0.9 — 2026-12-06
+## 0.9, 2026-12-06
 
-- Первый рабочий хук `release()` по смещению `+0x3A8D60` с проверкой 5 байт пролога.
-- Трансляция HIP6 → HIP5: свойства устройства, `hipMemoryType`, `HIP_MEMCPY2D/3D`,
-  атрибуты; спуф версии драйвера и compute capability.
-- Режим совместимости: синхронные копии, поллинг `hipStreamSynchronize`.
+- First working `release()` hook at `+0x3A8D60` with a 5 byte prologue check.
+- HIP6 to HIP5 translation: device properties, `hipMemoryType`, `HIP_MEMCPY2D/3D`,
+  attributes, driver version and compute capability spoofing.
+- Compatibility mode: synchronous copies, `hipStreamSynchronize` polling.

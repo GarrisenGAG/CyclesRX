@@ -1,6 +1,4 @@
 @echo off
-rem Сборка CyclesRX-Setup.exe: один файл, внутри ядро, мета и шим.
-rem Требуется только .NET Framework 4.x, который в Windows 10/11 уже стоит.
 setlocal
 
 set "HERE=%~dp0"
@@ -10,11 +8,11 @@ set "FILES=%ROOT%\dist\CyclesRX\files"
 set "OUT=%ROOT%\dist\CyclesRX-Setup-1.0.0.exe"
 
 if not exist "%CSC%" (
-  echo [setup] не найден csc.exe: %CSC%
+  echo [setup] csc.exe not found: %CSC%
   exit /b 1
 )
 if not exist "%FILES%\kernel_gfx803.fatbin.zst" (
-  echo [setup] нет ядра в %FILES% — сначала соберите комплект: python tools\cyclesrx\package.py
+  echo [setup] payload missing in %FILES%: run python tools\cyclesrx\package.py first
   exit /b 1
 )
 
@@ -27,4 +25,4 @@ if not exist "%FILES%\kernel_gfx803.fatbin.zst" (
   "%HERE%Setup.cs"
 
 if errorlevel 1 exit /b 1
-echo [setup] готово: %OUT%
+echo [setup] built: %OUT%

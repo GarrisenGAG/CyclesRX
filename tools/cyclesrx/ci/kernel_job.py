@@ -1,26 +1,5 @@
-#!/usr/bin/env python3
-"""CI-джоба для gfx803-ядра: «обновился Blender — есть новый комплект».
-
-Одна команда делает весь цикл и пригодна как для локального раннера, так и для
-ручного запуска:
-
-  1. находит blender.exe и исходники Cycles (scripts/addons_core/cycles/source);
-  2. сверяет метаданные уже собранного ядра (версия + sha256 blender.exe) и
-     решает, нужна ли пересборка (`--force` — всегда);
-  3. собирает `kernel_gfx803.fatbin.zst` через `build_kernel.py` (~9 мин);
-  4. ставит ядро в Cycles (lib) и шим рядом с blender.exe, если их там нет;
-  5. прогоняет `verify_features.py` на GPU внутри Blender (проверки выбираются
-     `--check`), падает, если хоть одна не OK;
-  6. упаковывает комплект `package.py` (по умолчанию) и пишет манифест
-     `<out>/manifest.json` с sha256 ядра — его и публикует CI.
-
-Примеры:
-  python tools/cyclesrx/ci/kernel_job.py --blender blender-test --check shadow
-  python tools/cyclesrx/ci/kernel_job.py --blender "C:/Program Files/.../Blender" --force
-  python tools/cyclesrx/ci/kernel_job.py --blender blender-test --skip-build --check none --no-package
-
-Коды возврата: 0 — комплект собран и проверен; 2 — сборка/проверка провалились
-или версия Blender не совпала; 3 — нет тулчейна/окружения.
+                      
+"""CI job for the gfx803 kernel: build it for a given Blender, run the checks and publish the bundle.
 """
 
 import argparse
@@ -41,10 +20,8 @@ KERNEL_NAME = "kernel_gfx803.fatbin.zst"
 SHIM_NAME = "amdhip64_6.dll"
 PY = sys.executable
 
-
 def say(msg):
     print("CYCLESRX_CI: %s" % msg, flush=True)
-
 
 def sha256(path):
     h = hashlib.sha256()
@@ -53,7 +30,6 @@ def sha256(path):
             h.update(chunk)
     return h.hexdigest()
 
-
 def find_blender_exe(path):
     path = os.path.abspath(path)
     for cand in (path, os.path.join(path, "blender.exe"),
@@ -61,7 +37,6 @@ def find_blender_exe(path):
         if os.path.isfile(cand) and cand.lower().endswith(".exe"):
             return cand
     raise SystemExit("не нашёл blender.exe в %s" % path)
-
 
 def find_source(blender_exe):
     """Каталог cycles/source рядом с exe: <root>/<ver>/scripts/addons_core/..."""
@@ -76,12 +51,11 @@ def find_source(blender_exe):
         cands.append(p)
     if not cands:
         raise SystemExit("рядом с %s нет scripts/addons_core/cycles/source" % blender_exe)
-    # предпочитаем каталог с kernel/device/hip/kernel.cpp
+                                                         
     for c in cands:
         if os.path.isfile(os.path.join(c, "kernel", "device", "hip", "kernel.cpp")):
             return c
     return cands[0]
-
 
 def cycles_lib(blender_exe):
     root = os.path.dirname(blender_exe)
@@ -91,7 +65,6 @@ def cycles_lib(blender_exe):
             return p
     raise SystemExit("не нашёл cycles/lib рядом с %s" % blender_exe)
 
-
 def file_version(exe):
     sys.path.insert(0, TOOLS)
     try:
@@ -99,7 +72,6 @@ def file_version(exe):
         return read_file_version(exe) or "?"
     finally:
         sys.path.pop(0)
-
 
 def meta_matches(meta_path, exe, source):
     """Ядро собрано ровно для этого blender.exe и этих исходников?"""
@@ -124,7 +96,6 @@ def meta_matches(meta_path, exe, source):
             meta.get("source_files"), meta.get("source_bytes"), nfiles, nbytes)
     return True, "мета совпадает (%s)" % meta.get("blender_version", "?")
 
-
 def run(cmd, log_path, env=None, timeout=3600):
     say("$ %s" % " ".join(cmd))
     t0 = time.time()
@@ -135,7 +106,6 @@ def run(cmd, log_path, env=None, timeout=3600):
         log.write(out)
     say("  -> rc=%d, %.1f с, лог %s" % (p.returncode, time.time() - t0, log_path))
     return p.returncode, out
-
 
 def install_kernel(blender_exe, kernel, meta_path):
     lib = cycles_lib(blender_exe)
@@ -150,7 +120,6 @@ def install_kernel(blender_exe, kernel, meta_path):
     say("ядро установлено: %s" % dst)
     return dst
 
-
 CHECK_ARGS = {
     "shadow": "--only-shadow",
     "bake": "--only-bake",
@@ -159,14 +128,13 @@ CHECK_ARGS = {
     "cryptomatte": "--only-cryptomatte",
 }
 
-
 def verify(blender_exe, checks, outdir, timeout):
     if checks == ["none"]:
         say("проверки отключены (--check none)")
         return True, []
 
-    # verify_features принимает только один --only-* за запуск (флаги
-    # взаимоисключающие), поэтому каждая проверка — отдельный процесс Blender.
+                                                                     
+                                                                              
     if "full" in checks:
         runs = [("full", [])]
     else:
@@ -204,23 +172,22 @@ def verify(blender_exe, checks, outdir, timeout):
          "OK" if ok_all else "FAIL"))
     return ok_all, [{"name": n, "status": s} for n, s in results]
 
-
 def main(argv=None):
     ap = argparse.ArgumentParser(
-        description="CI: собрать и проверить gfx803-ядро Cycles под установленный Blender")
+        description="CI: build and verify the gfx803 Cycles kernel for an installed Blender")
     ap.add_argument("--blender", required=True,
-                    help="каталог установки Blender (или сам blender.exe)")
+                    help="Blender install folder (or blender.exe itself)")
     ap.add_argument("--out", default=os.path.join(ROOT, "dist", "ci"),
-                    help="куда класть ядро, логи, манифест и комплект")
-    ap.add_argument("--force", action="store_true", help="пересобрать, даже если мета совпадает")
+                    help="where to put the kernel, logs, manifest and bundle")
+    ap.add_argument("--force", action="store_true", help="rebuild even when the metadata matches")
     ap.add_argument("--skip-build", action="store_true",
-                    help="не собирать (проверить/упаковать уже собранное)")
+                    help="skip the build, verify and package what is already built")
     ap.add_argument("--check", action="append", default=None,
-                    help="проверка verify_features: shadow|bake|light-linking|procedural|cryptomatte|full "
+                    help="verify_features check: shadow|bake|light-linking|procedural|cryptomatte|full "
                          "(по умолчанию shadow)")
-    ap.add_argument("--no-package", action="store_true", help="не собирать zip-комплект")
-    ap.add_argument("--json", help="куда писать манифест (по умолчанию <out>/manifest.json)")
-    ap.add_argument("--timeout", type=int, default=3600, help="таймаут одной стадии, с")
+    ap.add_argument("--no-package", action="store_true", help="do not build the zip bundle")
+    ap.add_argument("--json", help="where to write the manifest (default <out>/manifest.json)")
+    ap.add_argument("--timeout", type=int, default=3600, help="timeout of one stage, seconds")
     args = ap.parse_args(argv)
 
     checks = args.check or ["shadow"]
@@ -236,7 +203,7 @@ def main(argv=None):
     kernel = os.path.join(args.out, KERNEL_NAME)
     meta_path = kernel + ".meta.json"
 
-    # ---- 1. нужна ли сборка
+                             
     fresh, why = meta_matches(meta_path, exe, source)
     say("мета: %s" % why)
     build_needed = args.force or not fresh
@@ -269,7 +236,7 @@ def main(argv=None):
     else:
         say("сборка не нужна: ядро уже соответствует этой сборке Blender")
 
-    # ---- 2. проверка на GPU
+                             
     if args.skip_build and os.path.dirname(kernel) != args.out:
         staged = os.path.join(args.out, KERNEL_NAME)
         shutil.copy2(kernel, staged)
@@ -277,7 +244,7 @@ def main(argv=None):
     install_kernel(exe, kernel, meta_path)
     ok, results = verify(exe, checks, args.out, args.timeout)
 
-    # ---- 3. комплект
+                      
     package_path = None
     if not args.no_package:
         dist_dir = os.path.join(args.out, "dist")
@@ -287,7 +254,7 @@ def main(argv=None):
         if rc != 0:
             say("упаковка провалилась (rc=%d)" % rc)
         else:
-            # package.py собирает каталог; для публикации кладём его в zip
+                                                                          
             import zipfile
 
             pkg_dir = os.path.join(dist_dir, "CyclesRX")
@@ -336,7 +303,6 @@ def main(argv=None):
         return 2
     say("ИТОГ: OK (%s, ядро %s…)" % (version, manifest["kernel_sha256"][:12]))
     return 0
-
 
 if __name__ == "__main__":
     sys.exit(main())

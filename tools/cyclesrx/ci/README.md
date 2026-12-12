@@ -1,50 +1,50 @@
-# CI: сборка ядра `kernel_gfx803` на релиз Blender
+# CI: building `kernel_gfx803` when Blender ships
 
-Смысл: обновился Blender — через день есть новый комплект, руками ничего
-собирать не надо.
+The point: Blender updates, and a day later there is a new bundle. Nobody builds
+it by hand.
 
-## Что здесь есть
+## Files
 
-| Файл | Назначение |
+| File | Purpose |
 |---|---|
-| `.github/workflows/kernel-gfx803.yml` | триггеры, шаги, артефакты, релиз |
-| `tools/cyclesrx/ci/kernel_job.py` | мета, сборка, установка, проверки, упаковка, манифест |
+| `.github/workflows/kernel-gfx803.yml` | triggers, steps, artifacts, release |
+| `tools/cyclesrx/ci/kernel_job.py` | metadata, build, install, checks, packaging, manifest |
 
-Ядро собирается через `build_kernel.py --patches auto`: скрипт копирует исходники
-Cycles из установленного Blender в `build/tmp/kernel-src` и накладывает
-kernel-патчи (`0005` объёмы, `0006` и `0007` тени). Без них ядро выйдет чистым,
-а тени на плоских гранях будут неверными. Первый полный прогон так и поймал
-этот дефект.
+The kernel is built with `build_kernel.py --patches auto`: the script copies the
+Cycles sources out of the installed Blender into `build/tmp/kernel-src` and
+applies the kernel patches (`0005` volumes, `0006` and `0007` shadows). Without
+them the kernel comes out clean and shadows on flat faces break. The first full
+run caught exactly that.
 
-Каждая проверка (`--check`) идёт отдельным процессом Blender: `verify_features.py`
-принимает один `--only-*` за запуск, второй флаг молча теряется.
+Each `/check` runs its own Blender process: `verify_features.py` accepts one
+`--only-*` per run, and a second flag is dropped without a word.
 
-## Запуск руками
+## Running it by hand
 
-Этот же скрипт запускается руками, это локальный сценарий «пересобрать после
-обновления Blender».
+The same script is the local "rebuild after a Blender update" routine.
 
 ```bash
-# что уже собрано и совпадает ли с текущим blender.exe
+# what is built already, and does it match this blender.exe
 python tools/cyclesrx/ci/kernel_job.py --blender blender-test --skip-build --check none --no-package
 
-# полный цикл с проверкой теней
+# full cycle with the shadow check
 python tools/cyclesrx/ci/kernel_job.py --blender blender-test --check shadow
 
-# несколько проверок сразу
+# several checks in one run
 python tools/cyclesrx/ci/kernel_job.py --blender blender-test --check shadow --check cryptomatte
 
-# принудительно пересобрать и прогнать всё
+# force a rebuild and run everything
 python tools/cyclesrx/ci/kernel_job.py --blender "C:/Program Files/Blender Foundation/Blender 5.3" --force --check full
 ```
 
-Коды возврата: `0` — ядро собрано и проверки прошли, `2` — сборка или проверка
-провалилась, `3` — нет тулчейна или каталога Blender.
+Exit codes: `0` the kernel is built and the checks passed, `2` the build or a
+check failed, `3` no toolchain or no Blender folder.
 
-## Раннер
+## Runner
 
-Раннер — та же машина с RX 580. Сборке нужен clang 17 (LLVM 18 и новее не знают
-gfx803), проверкам нужен реальный GPU. Регистрация один раз, от администратора:
+The runner is the same machine with the RX 580. The build needs clang 17 (LLVM 18
+and newer do not know gfx803), the checks need the real GPU. Register it once, as
+administrator:
 
 ```powershell
 mkdir C:\actions-runner; cd C:\actions-runner
@@ -54,30 +54,33 @@ Expand-Archive runner.zip -DestinationPath .
              --labels self-hosted,windows,x64,gfx803 --name rx580-gfx803 --runasservice
 ```
 
-Метки в workflow: `[self-hosted, windows, x64, gfx803]`. Не совпали — задача не
-найдёт раннер.
+The labels in the workflow are `[self-hosted, windows, x64, gfx803]`. If they do
+not match, the job never finds the runner.
 
-Что должно быть на раннере (подробности в `docs/06`):
+What the runner needs (details in `docs/06`):
 
-- HIP SDK 5.7.1 в `%CYCLESRX_HIP_SDK%`: clang 17 и device-libs, драйвер не нужен;
-- STL от VS 17.8 в `tools/third_party/msvc-stl-1438`, лежит в репозитории;
-- `zstd_compress.exe` в `build/hip/bin`, собирается вместе с Cycles;
-- установленный Blender с исходниками Cycles в
-  `scripts/addons_core/cycles/source` (в Windows-релизе они есть) и права на
-  запись в его каталог: джоба ставит ядро в `lib` и шим рядом с `blender.exe`;
-- Python 3.10+ в PATH.
+- HIP SDK 5.7.1 in `%CYCLESRX_HIP_SDK%`: clang 17 and the device libs, the driver
+  is not needed;
+- the STL from VS 17.8 in `tools/third_party/msvc-stl-1438`, it lives in the
+  repository;
+- `zstd_compress.exe` in `build/hip/bin`, built together with Cycles;
+- an installed Blender with the Cycles sources in
+  `scripts/addons_core/cycles/source` (they are part of the Windows release) and
+  write access to its folder, because the job installs the kernel into `lib` and
+  the shim next to `blender.exe`;
+- Python 3.10 or newer in PATH.
 
-## Как это стыкуется с установщиком
+## How it fits the installer
 
-`cyclesrx.ps1` джоба не заменяет. Она собирает и проверяет комплект, установку
-на машине пользователя по-прежнему делает установщик со своей метой, отказом на
-чужой версии и `-Revert`. Артефакты (`kernel_gfx803.fatbin.zst` с метой,
-`manifest.json` и zip) можно положить в `dist/CyclesRX/files/` и раздавать как
-обычный комплект.
+The job does not replace `cyclesrx.ps1`. It builds and verifies the bundle; the
+install lives on the user machine and stays with the installer, its metadata
+check, its refusal on a foreign version and `-Revert`. The artifacts (the kernel
+with metadata, `manifest.json` and the zip) can be copied into
+`dist/CyclesRX/files/` and shipped as a regular bundle.
 
-## Что считается успехом
+## What counts as success
 
-В `manifest.json` стоит `verify_ok: true` и записаны sha256 ядра и версия
-Blender. В `verify_<проверка>.log` есть `CYCLESRX_RESULT: OK` и строки
-`CYCLESRX_CHECK:` со статусами `OK` или `SKIP`. Ядро в `dist/ci/` совпадает по
-sha256 с тем, что попало в zip.
+`manifest.json` has `verify_ok: true` and records the kernel sha256 and the
+Blender version. `verify_<check>.log` has `CYCLESRX_RESULT: OK` and
+`CYCLESRX_CHECK:` lines with `OK` or `SKIP`. The kernel in `dist/ci/` matches the
+one inside the zip by sha256.

@@ -1,36 +1,5 @@
-#!/usr/bin/env python3
-"""Включение HIP-GL interop в готовом blender.exe (без пересборки Blender).
-
-Зачем: в Cycles 5.3 `HIPDevice::should_use_graphics_interop` для OpenGL
-скомпилирована как «всегда false» — апстримный гейт из-за бага драйвера 21.40
-(#92972) стоит ДО кода определения устройства, поэтому MSVC выбросил мёртвый
-код, и в бинаре остаётся функция на 0x4E байт, которая в любом случае
-возвращает 0. Из-за этого вьюпорт копирует кадр через хост.
-
-Что делает скрипт: находит эту функцию по сигнатуре (не по жёсткому адресу —
-Blender 5.3.x собираются с разными layout'ами) и заменяет её пролог на
-
-    cmp dword ptr [rdx], 1      ; GraphicsInteropDevice::type == OPENGL ?
-    jne  .false
-    mov  al, 1
-    ret
-.false:
-    xor  eax, eax
-    ret
-
-То есть OpenGL получает interop, Vulkan/Metal/None — по-прежнему false
-(Vulkan в Cycles для HIP не реализован, соглашаться на него нельзя).
-
-Проверено на драйвере 10.0.3584.0 + gfx803: регистрация PBO, map/unmap и данные
-в обе стороны работают (tools/cyclesrx/interop_probe.py, 300/300 циклов).
-
-Использование:
-    python tools/cyclesrx/patch_blender_interop.py --blender blender-test
-    python tools/cyclesrx/patch_blender_interop.py --blender blender-test --revert
-    python tools/cyclesrx/patch_blender_interop.py --blender blender-test --check
-
-Коды возврата: 0 — патч применён/уже стоит/откачен; 2 — сигнатура не найдена
-(другая сборка Blender — нужен новый отпечаток); 3 — файл занят или нет прав.
+                      
+"""Enable HIP-GL interop in a ready blender.exe without rebuilding Blender.
 """
 
 import argparse
@@ -39,19 +8,17 @@ import shutil
 import struct
 import sys
 
-# Пролог непатченной функции (28 байт, 4 байта RIP-смещения — wildcard):
-#   push rsi; sub rsp,30h; mov rax,[rip+disp]; xor rsp,rax; mov [rsp+28h],rax;
-#   cmp byte [rcx+118h],0; jne +18h
+                                                                        
+                                                                              
+                                   
 _SIG_TOKENS = ("56 48 83 EC 30 48 8B 05 ?? ?? ?? ?? 48 31 E0 48 89 44 24 28 "
                "80 B9 18 01 00 00 00 75 18").split()
 SIGNATURE = bytes(0 if t == "??" else int(t, 16) for t in _SIG_TOKENS)
 SIG_MASK = [t != "??" for t in _SIG_TOKENS]
 
-
-# Патч: cmp dword ptr [rdx],1 / jne .false / mov al,1 / ret / xor eax,eax / ret
+                                                                               
 PATCH = bytes.fromhex("833A01" "7503" "B001" "C3" "31C0" "C3")
 PATCH_LEN = len(PATCH)
-
 
 def find_blender_exe(path):
     path = os.path.abspath(path)
@@ -60,7 +27,6 @@ def find_blender_exe(path):
             return cand
     raise SystemExit("не нашёл blender.exe: %s" % path)
 
-
 def mask_matches(data, pos):
     for i, b in enumerate(SIGNATURE):
         if not SIG_MASK[i]:
@@ -68,7 +34,6 @@ def mask_matches(data, pos):
         if data[pos + i] != b:
             return False
     return True
-
 
 def find_signature(data):
     hits = []
@@ -83,13 +48,12 @@ def find_signature(data):
         start = pos + 1
     return hits
 
-
 def main(argv=None):
-    ap = argparse.ArgumentParser(description="HIP-GL interop в готовом blender.exe")
-    ap.add_argument("--blender", required=True, help="каталог Blender или сам blender.exe")
-    ap.add_argument("--revert", action="store_true", help="вернуть исходный blender.exe")
-    ap.add_argument("--check", action="store_true", help="только проверить состояние")
-    ap.add_argument("--no-backup", action="store_true", help="не делать резервную копию")
+    ap = argparse.ArgumentParser(description="HIP-GL interop in a ready blender.exe")
+    ap.add_argument("--blender", required=True, help="Blender folder or blender.exe itself")
+    ap.add_argument("--revert", action="store_true", help="restore the original blender.exe")
+    ap.add_argument("--check", action="store_true", help="check the state only")
+    ap.add_argument("--no-backup", action="store_true", help="do not keep a backup copy")
     args = ap.parse_args(argv)
 
     exe = find_blender_exe(args.blender)
@@ -127,7 +91,7 @@ def main(argv=None):
         return 2
 
     off = hits[0]
-    # Адрес в виртуальном пространстве: ищем секцию, содержащую файловое смещение.
+                                                                                  
     rva = None
     try:
         pe = struct.unpack_from("<I", data, 0x3C)[0]
@@ -167,7 +131,6 @@ def main(argv=None):
           "  python tools/cyclesrx/build_kernel.py --blender \"%s\" --meta-only"
           % os.path.dirname(exe))
     return 0
-
 
 if __name__ == "__main__":
     sys.exit(main())

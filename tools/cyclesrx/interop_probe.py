@@ -1,26 +1,4 @@
-"""Проверка HIP-GL interop на драйверном рантайме (без ROCm, без сборки).
-
-Что делает, по шагам:
-  1. создаёт скрытое окно + WGL-контекст (тот же GL-драйвер AMD, что у Blender);
-  2. печатает GL_VENDOR/RENDERER/VERSION — доказывает, что контекст живой;
-  3. поднимает HIP через amdhip64.dll, сверяет устройство через hipGLGetDevices;
-  4. создаёт VBO (GL), регистрирует его как hipGraphicsResource;
-  5. map → hipGraphicsResourceGetMappedPointer → пишет с GPU → unmap →
-     читает обратно через glGetBufferSubData и сверяет байты;
-  6. меряет цену двух путей для кадра 1920x1080 RGBA:
-       copy   : hipMemcpy D2H + H2D с синхронизацией (сегодняшний путь вьюпорта);
-       interop: map/unmap того же размера (то, что даёт interop).
-
-Запуск:
-    python tools/cyclesrx/interop_probe.py [--w 1920] [--h 1080] [--reps 20]
-
-Код возврата: 0 — interop работает и данные сходятся; 2 — GL/HIP поднялись, но
-interop не работает (в stderr печатается код ошибки HIP); 3 — не поднялся GL
-или HIP (тогда interop проверить нечем).
-
-ВАЖНО: создаёт настоящий WGL-контекст на дискретной карте. На машинах с больным
-WGL-путём (см. docs/12 §4) это может уронить драйвер в Code 31 — перед запуском
-снять `Win32_VideoController.Status`, после — сверить.
+"""Probe HIP-GL interop on the driver runtime, without ROCm and without building Blender.
 """
 
 import argparse
@@ -36,7 +14,7 @@ gdi32 = ctypes.WinDLL("gdi32", use_last_error=True)
 opengl32 = ctypes.WinDLL("opengl32", use_last_error=True)
 kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
 
-# wglGetProcAddress возвращает указатель: без restype ctypes обрежет его до int32.
+                                                                                  
 opengl32.wglGetProcAddress.restype = ctypes.c_void_p
 opengl32.wglGetProcAddress.argtypes = [ctypes.c_char_p]
 opengl32.wglCreateContext.restype = ctypes.c_void_p
@@ -58,14 +36,13 @@ user32.DestroyWindow.argtypes = [wt.HWND]
 user32.DefWindowProcW.restype = ctypes.c_ssize_t
 user32.DefWindowProcW.argtypes = [wt.HWND, wt.UINT, wt.WPARAM, ctypes.c_ssize_t]
 
-# ---------------------------------------------------------------- WGL / окно
+                                                                             
 
 PFD_DRAW_TO_WINDOW = 0x00000004
 PFD_SUPPORT_OPENGL = 0x00000020
 PFD_DOUBLEBUFFER = 0x00000001
 PFD_TYPE_RGBA = 0
 PFD_MAIN_PLANE = 0
-
 
 class PIXELFORMATDESCRIPTOR(ctypes.Structure):
     _fields_ = [
@@ -97,9 +74,7 @@ class PIXELFORMATDESCRIPTOR(ctypes.Structure):
         ("dwDamageMask", wt.DWORD),
     ]
 
-
 WNDPROC = ctypes.WINFUNCTYPE(ctypes.c_ssize_t, wt.HWND, wt.UINT, wt.WPARAM, wt.LPARAM)
-
 
 class WNDCLASSW(ctypes.Structure):
     _fields_ = [
@@ -114,7 +89,6 @@ class WNDCLASSW(ctypes.Structure):
         ("lpszMenuName", wt.LPCWSTR),
         ("lpszClassName", wt.LPCWSTR),
     ]
-
 
 def make_gl_context():
     """Скрытое окно + WGL-контекст. Возвращает (hwnd, hdc, hglrc, wndproc)."""
@@ -138,7 +112,7 @@ def make_gl_context():
     wc.lpszClassName = cls_name
     if not user32.RegisterClassW(ctypes.byref(wc)):
         err = ctypes.get_last_error()
-        if err not in (0, 1410):  # 1410 = class already exists
+        if err not in (0, 1410):                               
             raise OSError("RegisterClassW failed: %d" % err)
 
     WS_POPUP = 0x80000000
@@ -176,15 +150,13 @@ def make_gl_context():
 
     return hwnd, hdc, hglrc, proc
 
-
 def gl_proc(name, restype, *argtypes):
     addr = opengl32.wglGetProcAddress(name.encode())
     if not addr:
         raise OSError("GL function %s not found (не GL 1.1?)" % name)
     return ctypes.CFUNCTYPE(restype, *argtypes)(addr)
 
-
-# ---------------------------------------------------------------- HIP
+                                                                      
 
 HIP_SUCCESS = 0
 HIP_ERROR_INVALID_GRAPHICS_CONTEXT = 219
@@ -194,14 +166,12 @@ HIP_ERROR_NOT_SUPPORTED = 801
 hip = ctypes.WinDLL(os.path.join(os.environ.get("SystemRoot", r"C:\Windows"),
                                 "System32", "amdhip64.dll"))
 
-
 def hip_check(rc, what):
     if rc != 0:
         print("  %-52s -> HIP rc=%d" % (what, rc))
     else:
         print("  %-52s -> ok" % what)
     return rc
-
 
 def main():
     ap = argparse.ArgumentParser()
@@ -268,23 +238,23 @@ def main():
         return 3
     hip_check(hip.hipSetDevice(0), "hipSetDevice(0)")
 
-    # hipDeviceProp_t не нужен: имя через hipDeviceGetName (проще по char*)
+                                                                           
     hip.hipDeviceGetName.argtypes = [ctypes.c_char_p, ctypes.c_int, ctypes.c_int]
     buf = ctypes.create_string_buffer(256)
     if hip.hipDeviceGetName(buf, 256, 0) == 0:
         print("  device 0       %s" % buf.value.decode("latin1"))
 
-    # hipGLGetDevices: сопоставление GL-контекста и HIP-устройства
+                                                                  
     hip.hipGLGetDevices.argtypes = [ctypes.POINTER(ctypes.c_uint),
                                     ctypes.POINTER(ctypes.c_int),
                                     ctypes.c_uint, ctypes.c_int]
     cnt = ctypes.c_uint(0)
     ids = (ctypes.c_int * 8)(*([-1] * 8))
-    rc = hip.hipGLGetDevices(ctypes.byref(cnt), ids, 8, 1)  # hipGLDeviceListAll
+    rc = hip.hipGLGetDevices(ctypes.byref(cnt), ids, 8, 1)                      
     print("  hipGLGetDevices               -> rc=%d count=%d ids=%s"
           % (rc, cnt.value, list(ids)[: max(cnt.value, 0)]))
 
-    # ---- регистрация VBO
+                          
     print("== interop ==")
     resource = ctypes.c_void_p(0)
     hip.hipGraphicsGLRegisterBuffer.argtypes = [ctypes.POINTER(ctypes.c_void_p),
@@ -335,7 +305,7 @@ def main():
         return 2
     print("  mapped ptr     %#x, size=%d" % (devptr.value or 0, size.value))
 
-    # пишем с GPU: 8 МБ узора 0xA5A5A5A5 в первые 2M dwords
+                                                           
     nwords = min(size.value // 4, 2 << 20)
     rc = hip_check(hip.hipMemsetD32(devptr, 0xA5A5A5A5, nwords), "hipMemsetD32 (GPU -> VBO)")
     rc |= hip_check(hip.hipDeviceSynchronize(), "hipDeviceSynchronize")
@@ -344,7 +314,7 @@ def main():
     if rc != 0:
         return 2
 
-    # читаем через GL и сверяем
+                               
     got = (ctypes.c_ubyte * (nwords * 4))()
     glGetBufferSubData(GL_ARRAY_BUFFER, 0, nwords * 4, ctypes.byref(got))
     ok = got[0] == 0xA5 and got[1] == 0xA5 and got[2] == 0xA5 and got[3] == 0xA5
@@ -352,20 +322,20 @@ def main():
     print("  байты в VBO    %s (первые 4 = %s, расхождений в 1-й странице: %d)"
           % ("совпали" if ok else "НЕ совпали", list(got[:4]), bad))
 
-    # обратно: GL -> GPU (запись из GL, чтение с GPU в host-буфер)
+                                                                  
     glBufferSubData(GL_ARRAY_BUFFER, 0, 16, struct.pack("<4I", 1, 2, 3, 4))
     glFinish()
     hip.hipGraphicsMapResources(1, ctypes.byref(resource), None)
     hip.hipGraphicsResourceGetMappedPointer(ctypes.byref(devptr), ctypes.byref(size), resource)
     out = (ctypes.c_uint * 4)()
     hip.hipMemcpy.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_size_t, ctypes.c_int]
-    rc = hip.hipMemcpy(out, devptr, 16, 3)  # hipMemcpyDeviceToHost
+    rc = hip.hipMemcpy(out, devptr, 16, 3)                         
     print("  GL -> HIP      %s (rc=%d, значения %s)"
           % ("видно" if list(out) == [1, 2, 3, 4] else "НЕ видно", rc, list(out)))
     hip.hipGraphicsUnmapResources(1, ctypes.byref(resource), None)
     ok = ok and list(out) == [1, 2, 3, 4]
 
-    # ---- текстурный путь (hipGraphicsGLRegisterImage)
+                                                       
     print("== image interop ==")
     glGenTextures = gl_proc("glGenTextures", None, ctypes.c_int,
                             ctypes.POINTER(ctypes.c_uint))
@@ -399,7 +369,7 @@ def main():
     else:
         rc2 = rc_img
 
-    # ---- стабильность: много циклов map/write/unmap
+                                                     
     if args.stability > 0:
         print("== stability: %d циклов map/write/unmap ==" % args.stability)
         t0 = time.perf_counter()
@@ -423,7 +393,7 @@ def main():
         print("  циклов %d, ошибок %d, %.2f мс/цикл" % (args.stability, fails,
                                                        dt / args.stability * 1000))
 
-    # ---- цена двух путей
+                          
     print("== latency, кадр %dx%d RGBA = %.1f МБ ==" % (args.w, args.h,
                                                         frame_bytes / 1024 / 1024))
     hostbuf = ctypes.create_string_buffer(frame_bytes)
@@ -432,10 +402,10 @@ def main():
     hip.hipMalloc(ctypes.byref(dev), frame_bytes)
     hip.hipFree.argtypes = [ctypes.c_void_p]
 
-    # прогревы
+              
     for _ in range(3):
-        hip.hipMemcpy(hostbuf, dev, frame_bytes, 4)  # D2H
-        hip.hipMemcpy(dev, hostbuf, frame_bytes, 5)  # H2D
+        hip.hipMemcpy(hostbuf, dev, frame_bytes, 4)       
+        hip.hipMemcpy(dev, hostbuf, frame_bytes, 5)       
     hip.hipDeviceSynchronize()
 
     t0 = time.perf_counter()
@@ -445,7 +415,7 @@ def main():
     hip.hipDeviceSynchronize()
     copy_ms = (time.perf_counter() - t0) / args.reps * 1000
 
-    # interop: map/unmap 8 МБ (регистрация уже сделана; буфер 16 МБ)
+                                                                    
     for _ in range(3):
         hip.hipGraphicsMapResources(1, ctypes.byref(resource), None)
         hip.hipGraphicsUnmapResources(1, ctypes.byref(resource), None)
@@ -471,7 +441,6 @@ def main():
     print("\nВЕРДИКТ: interop %s" % ("РАБОТАЕТ (данные сходятся в обе стороны)" if ok
                                     else "регистрируется, но данные не сходятся"))
     return 0 if ok else 2
-
 
 if __name__ == "__main__":
     sys.exit(main())

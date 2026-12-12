@@ -1,17 +1,5 @@
 #!/usr/bin/env python3
-"""Сборка распространяемого комплекта CyclesRX (папка dist/CyclesRX).
-
-Кладёт рядом: установщик, самотест, откат, рендер с повторами и сами артефакты
-(шим + предкомпилированное ядро gfx803). Пользователь запускает
-`dist\\CyclesRX\\Install-CyclesRX.cmd`.
-
-  python package.py                      # взять собранные артефакты из проекта
-  python package.py --kernel path.zst --shim path.dll --out dist
-
-Если рядом с ядром лежит <kernel>.meta.json (его пишет build_kernel.py), он
-поставляется как files/kernel_gfx803.meta.json — по нему установщик проверяет,
-что ядро собрано для установленной версии Blender (docs/12 §8).
-"""
+"""Build the distributed CyclesRX bundle (dist/CyclesRX)."""
 
 import argparse
 import codecs
@@ -32,123 +20,131 @@ FILES = [
     "render_retry.ps1",
 ]
 
-README = """CyclesRX — Cycles на старых Radeon (gfx803 / Polaris) в Blender
-============================================================
+README = """CyclesRX: Cycles on older Radeon cards (gfx803 / Polaris) in Blender
+====================================================================
 
-Что это
--------
-Комплект добавляет в установленный Blender поддержку рендера Cycles на GPU
-для видеокарт AMD GCN 4-го поколения (RX 470/480/570/580/590, R9 Fury/Nano):
-их архитектуру gfx803 AMD выпилила из ROCm и LLVM, но драйверный HIP 5.7
-исполнять такой код ещё умеет — им и пользуемся.
+What it is
+----------
+The bundle adds GPU rendering with Cycles to an installed Blender for AMD GCN
+4th generation cards (RX 470/480/570/580/590, R9 Fury/Nano). AMD removed
+gfx803 from ROCm and LLVM, but driver side HIP 5.7 still executes such code,
+and that is what the bundle uses.
 
-Что нового в 1.0
-----------------
-  Тени на плоских гранях (плоскость, куб) больше не теряют весь прямой свет:
-  теневые лучи идут инлайновым путём, для плоских треугольников начало луча
-  смещается по нормали, GPU-кадр совпадает с CPU.
-
-  Ядро не нужно собирать руками. CI-джоба (tools/cyclesrx/ci,
-  .github/workflows/kernel-gfx803.yml) собирает kernel_gfx803 из исходников
-  установленного Blender, накладывает kernel-патчи, прогоняет проверки на GPU
-  и пакует комплект. Сборка воспроизводится побайтово.
-
-  Приёмка выросла: --only-cryptomatte (мат объекта, GPU против CPU) плюс
-  --only-procedural, --only-shadow, --only-bake и --only-light-linking.
-
-  Standalone Cycles пишет PNG и JPEG с настоящим view transform: OCIO, а без
-  конфига гамма 1/2.2. Раньше PNG уходил сырым линейным.
-
-  shim 1.2: журнал interop-вызовов (interop: ... -> rc=N) и диагностика утечки
-  release() (CYCLESRX_HIP_HOOK_DIAG=1, CYCLESRX_HIP_LEAK_FIX=1).
-
-  Вьюпортный interop: гейт в blender.exe снимается скриптом
-  tools/cyclesrx/patch_blender_interop.py. По умолчанию вьюпорт, как и раньше,
-  обновляется копированием кадра (подробности в docs/12 §13.1).
-
-Из чего состоит
----------------
-  amdhip64_6.dll              шим: переходник с HIP 6 (его ждёт Cycles в
-                              Blender 5.x) на драйверный HIP 5.7; правит
-                              compute capability для gfx80x, версию драйвера,
-                              раскладку hipDeviceProp_t и включает режим
-                              совместимости (синхронные копии + поллинг);
-  kernel_gfx803.fatbin.zst    ядро Cycles, заранее собранное под gfx803 —
-                              JIT-компиляция в Windows-сборке Blender недоступна,
-                              без этого файла GPU-рендер не запустится.
-
-Установка
----------
-  1. Запустить Install-CyclesRX.cmd (двойной клик).
-  2. Если Blender не найден автоматически — указать каталог:
-       Install-CyclesRX.cmd -Blender "C:\\Program Files\\Blender Foundation\\Blender 5.3"
-  3. Установщик кладёт два файла, делает пробный рендер на GPU и пишет,
-     сколько попыток понадобилось.
-
-Обновление Blender
+What is new in 1.0
 ------------------
-Ядро собрано из исходников конкретной версии Blender и привязано к ней: у
-разных версий расходится раскладка KernelGlobals, и чужое ядро молча даст
-мусор. Установщик сверяет версию и sha256 blender.exe:
-  * patch-уровень (5.3.0 -> 5.3.1) — предупреждение и обязательный пробный
-    рендер, установка продолжается;
-  * minor/major (5.3 -> 5.4) — отказ (код 2), пока не выйдет комплект под
-    новую версию.
-Пересобрать ядро самому можно, но нужен тулчейн: clang 17 из HIP SDK 5.7 и
-STL от VS 17.8 (установка — docs/06-build-windows.md), затем
-  python tools/cyclesrx/build_kernel.py --blender "<каталог Blender>" \\
+  Shadows on flat faces (a plane, a cube) keep their direct light again: shadow
+  rays take the inline path, and for flat triangles the ray origin moves along
+  the normal, so the GPU frame matches the CPU one.
+
+  The kernel no longer has to be built by hand. The CI job
+  (tools/cyclesrx/ci, .github/workflows/kernel-gfx803.yml) builds
+  kernel_gfx803 from the sources of the installed Blender, applies the kernel
+  patches, runs the checks on the GPU and packs the bundle. The build is
+  byte for byte reproducible.
+
+  The acceptance suite grew: --only-cryptomatte (object matte, GPU against CPU)
+  plus --only-procedural, --only-shadow, --only-bake and --only-light-linking.
+
+  Standalone Cycles writes PNG and JPEG with a real view transform: OCIO when a
+  config is set, gamma 1/2.2 otherwise. PNG used to be written as raw linear.
+
+  shim 1.2: interop call log (interop: ... -> rc=N) and release() leak
+  diagnostics (CYCLESRX_HIP_HOOK_DIAG=1, CYCLESRX_HIP_LEAK_FIX=1).
+
+  Viewport interop: the gate inside blender.exe can be removed with
+  tools/cyclesrx/patch_blender_interop.py, or with the checkbox in the GUI
+  installer. By default the viewport still updates by copying the frame
+  (docs/12 §13.1).
+
+What it contains
+----------------
+  amdhip64_6.dll              shim: HIP 6 (what Cycles in Blender 5.x expects)
+                              to driver HIP 5.7. Fixes the compute capability
+                              for gfx80x, the driver version and the
+                              hipDeviceProp_t layout, and enables the
+                              compatibility mode (synchronous copies + polling);
+  kernel_gfx803.fatbin.zst    the Cycles kernel prebuilt for gfx803. JIT
+                              compilation is not available in the Windows build
+                              of Blender, and without this file GPU rendering
+                              does not start.
+
+Install
+-------
+  1. Run Install-CyclesRX.cmd (double click), or use CyclesRX-Setup.exe, the
+     GUI installer published next to this archive.
+  2. If Blender is not found automatically, pass the folder:
+       Install-CyclesRX.cmd -Blender "C:\\Program Files\\Blender Foundation\\Blender 5.3"
+  3. The installer copies two files, renders a test frame on the GPU and prints
+     how many attempts it took.
+
+Updating Blender
+----------------
+The kernel is built from the sources of one Blender version and is bound to it:
+the KernelGlobals layout differs between versions, and a foreign kernel silently
+produces garbage. The installer compares the version and the sha256 of
+blender.exe:
+  * patch level (5.3.0 -> 5.3.1): warning and a mandatory test render, the
+    install continues;
+  * minor or major (5.3 -> 5.4): refused (code 2) until a bundle for the new
+    version is published.
+Building the kernel yourself is possible but needs the toolchain: clang 17 from
+HIP SDK 5.7 and the STL from VS 17.8 (docs/06-build-windows.md), then
+  python tools/cyclesrx/build_kernel.py --blender "<Blender folder>" \\
          --out build/tmp/kernel_gfx803.fatbin.zst
-(~8 минут). Без тулчейна честный путь один: обновился Blender — ждите новый
-комплект ядра; ставить старое ядро через -Force не стоит.
+which takes about 8 minutes. Without the toolchain the honest path is to wait
+for a new kernel bundle after a Blender update. Do not force an old kernel with
+-Force.
 
-Что НЕ меняется
---------------
-  blender.exe и остальные файлы Blender не правятся. Добавляются только:
+What does not change
+--------------------
+  blender.exe and the rest of the Blender files are left alone. Only two files
+  are added:
     <Blender>\\amdhip64_6.dll
-    <Blender>\\<версия>\\scripts\\addons_core\\cycles\\lib\\kernel_gfx803.fatbin.zst
-  Список и резервные копии — <Blender>\\.cyclesrx\\manifest.json.
-  Полный откат: Install-CyclesRX.cmd -Revert (или -Revert -Blender <путь>).
+    <Blender>\\<version>\\scripts\\addons_core\\cycles\\lib\\kernel_gfx803.fatbin.zst
+  The list and the backup copies live in <Blender>\\.cyclesrx\\manifest.json.
+  Full rollback: Install-CyclesRX.cmd -Revert (or -Revert -Blender <folder>).
 
-Использование
--------------
-  * В Blender: Preferences → System → Cycles Render Devices → HIP;
-    устройство "AMD Radeon RX 580 ..." должно появиться в списке.
-    Дальше Render Properties → Device = GPU Compute.
-  * Вьюпорт: Viewport Shading = Rendered — работает через обычный механизм
-    Cycles (если interop недоступен, картинка приходит копированием с GPU).
-  * Компоузер, денойз (OIDN на CPU), пассы, текстуры, объёмы, волосы, motion
-    blur, subdivision, shadow catcher, light tree — всё штатное, отдельных
-    настроек не требуется.
+Using it
+--------
+  * In Blender: Preferences, System, Cycles Render Devices, HIP. The device
+    "AMD Radeon RX 580 ..." shows up in the list. Then Render Properties,
+    Device = GPU Compute.
+  * Viewport: Viewport Shading = Rendered works through the regular Cycles
+    path. When interop is not available the frame is copied back from the GPU.
+  * Compositor, denoise (OIDN on the CPU), passes, textures, volumes, hair,
+    motion blur, subdivision, shadow catcher and the light tree all work as
+    usual, no extra settings.
 
-Ограничение драйвера и обход
----------------------------
-Без шима драйверный HIP 5.7 на gfx803 падает внутри amdhip64.dll примерно в
-половине запусков (баг драйвера, а не Cycles). Шим обходит это: подменяет в памяти
-драйвера функцию release() и пропускает вызов для заведомо испорченного
-указателя. Функция ищется по отпечатку, поэтому на проверенной сборке
-драйвера (amdhip64.dll 10.0.3584.0) обход включается сам.
-  * другая версия драйвера — установщик предупредит, рендер может падать;
-    тогда используйте Render-Retry.cmd (повтор процесса, пока не появится файл);
-  * статус обхода: %TEMP%\\cyclesrx-hook.status (installed/match/skipped);
-  * побочный эффект обхода: пропущенный release() не освобождает объект
-    драйвера — на длинном рендере это ~44 МБ/ч (замерено на 8-часовом соаке:
-    +378 МБ; контроль на CPU — 0). Для 1–2-часового рендера это +50–100 МБ;
-  * проверка текущего состояния: Install-CyclesRX.cmd -DryRun.
+Driver limitation and the workaround
+------------------------------------
+Without the shim, driver HIP 5.7 on gfx803 crashes inside amdhip64.dll in about
+half of the runs. This is a driver bug, not a Cycles one. The shim steps around
+it: it replaces release() in the driver memory and skips the call for a pointer
+that is already broken. The function is found by fingerprint, so on the tested
+driver build (amdhip64.dll 10.0.3584.0) the workaround turns itself on.
+  * another driver version: the installer warns, the render may crash. Use
+    Render-Retry.cmd, which restarts the process until the output file appears;
+  * workaround status: %TEMP%\\cyclesrx-hook.status (installed/match/skipped);
+  * side effect: a skipped release() does not free the driver object, which is
+    about 44 MB/h on a long render (measured over an 8 hour soak: +378 MB,
+    with a CPU control run at 0). A 1 to 2 hour render grows by 50 to 100 MB;
+  * current state: Install-CyclesRX.cmd -DryRun.
 
-Диагностика
+Diagnostics
 -----------
-  %TEMP%\\cyclesrx-hip.log      журнал шима (CYCLESRX_HIP_LOG=2 — подробный)
-  %TEMP%\\cyclesrx_verify.log   журнал пробного рендера
-  переменные: CYCLESRX_HIP_COMPAT=0|1, CYCLESRX_HIP_SERIALIZE=0|1,
-              CYCLESRX_HIP_LOG=0|1|2, CYCLESRX_HIP_CC_SPOOF=0|1
+  %TEMP%\\cyclesrx-hip.log      shim log (CYCLESRX_HIP_LOG=2 for the verbose one)
+  %TEMP%\\cyclesrx_verify.log   test render log
+  variables: CYCLESRX_HIP_COMPAT=0|1, CYCLESRX_HIP_SERIALIZE=0|1,
+             CYCLESRX_HIP_LOG=0|1|2, CYCLESRX_HIP_CC_SPOOF=0|1
 
-Известные сообщения в консоли
------------------------------
+Messages you may see
+--------------------
   cycles | WARNING CUEW initialization failed: Error opening the library
-      Это загрузчик CUDA: на машине без NVIDIA ему нечего открыть. К HIP
-      отношения не имеет — рендер идёт через amdhip64_6.dll, устройства
-      перечисляются как CPU + HIP. Появляется при перечислении устройств
-      (в том числе в headless-режиме) и без пересборки Blender не глушится.
+      This is the CUDA loader with nothing to open on a machine without NVIDIA.
+      It has nothing to do with HIP: rendering goes through amdhip64_6.dll and
+      the devices are listed as CPU and HIP. The message appears while devices
+      are enumerated, including headless runs, and cannot be silenced without
+      rebuilding Blender.
 """
 
 
@@ -174,7 +170,6 @@ def main(argv=None):
         dst = os.path.join(dist, name)
         shutil.copy2(src, dst)
         if name.lower().endswith(".ps1"):
-            # PowerShell 5.1 читает .ps1 без BOM как ANSI и ломается на кириллице
             data = open(dst, "rb").read()
             if not data.startswith(codecs.BOM_UTF8):
                 with open(dst, "wb") as f:
@@ -186,32 +181,30 @@ def main(argv=None):
             continue
         shutil.copy2(src, os.path.join(files_dir, dst))
 
-    # Метаданные ядра (docs/12 §8). Их отсутствие — предупреждение, а не ошибка:
-    # комплект без меты ставится, но установщик не сможет сверить версию Blender.
     if os.path.isfile(args.kernel):
         meta_src = args.kernel + ".meta.json"
         if os.path.isfile(meta_src):
             shutil.copy2(meta_src, os.path.join(files_dir, "kernel_gfx803.meta.json"))
         else:
-            sys.stderr.write("предупреждение: нет метаданных ядра %s — комплект соберётся "
-                             "без проверки версии Blender\n" % meta_src)
+            sys.stderr.write("warning: no kernel metadata %s, the bundle ships without "
+                             "the Blender version check\n" % meta_src)
 
     with open(os.path.join(dist, "README.txt"), "w", encoding="utf-8-sig", newline="\r\n") as f:
         f.write(README)
 
     if missing:
-        sys.stderr.write("не хватает файлов:\n  " + "\n  ".join(missing) + "\n")
+        sys.stderr.write("missing files:\n  " + "\n  ".join(missing) + "\n")
         return 1
 
     total = 0
     for dp, dn, fn in os.walk(dist):
         for f in fn:
             total += os.path.getsize(os.path.join(dp, f))
-    print("комплект собран: %s (%.1f МБ)" % (dist, total / 1e6))
+    print("bundle built: %s (%.1f MB)" % (dist, total / 1e6))
     for dp, dn, fn in os.walk(dist):
         for f in sorted(fn):
             p = os.path.join(dp, f)
-            print("  %-40s %8.1f КБ" % (os.path.relpath(p, dist), os.path.getsize(p) / 1024.0))
+            print("  %-40s %8.1f KB" % (os.path.relpath(p, dist), os.path.getsize(p) / 1024.0))
     return 0
 
 
