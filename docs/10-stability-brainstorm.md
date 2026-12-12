@@ -25,7 +25,7 @@ md5 `60838d28…`), Blender 5.3 + шим CyclesRX.
 | F4 | Частота падений ≈ **50–60 % процессов** (сводка всех серий ниже) | `tools/cyclesrx/test_stability.sh` |
 | F5 | Не влияет: число/тип stream, один общий stream, сериализация запусков мьютексом, синхронные копии, отказ от host-mapped памяти, прогрев `hipInit` (malloc/memset/sync), снятие `hipDeviceLmemResizeToMax`, рендер в один поток (`-t 1`), формат ядра (bundle ↔ сырой ELF), **синхронизация после каждого запуска** | таблица §2 |
 | F6 | Сегодняшние ~40 падений **не оставили ни одного live-kernel-dump**. Дампы `AMD_WATCHDOG`/`WATCHDOG` (включая полный 7,6 ГБ) есть только за **4 декабря** 17:06–19:49 | `C:\Windows\LiveKernelReports\*`; в System-логе событий 4101/141 нет вообще |
-| F7 | Тот же офсет падения был в standalone-сборке (hipew5, без шима, с патчем синхронных копий) | `IMPLEMENTED.md`, `notes/journal.md`, навык `gfx803-hip-code-objects` |
+| F7 | Тот же офсет падения был в standalone-сборке (hipew5, без шима, с патчем синхронных копий) | `docs/11-full-dossier.md`, навык `gfx803-hip-code-objects` |
 
 Что из этого следует:
 

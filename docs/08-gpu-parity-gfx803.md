@@ -312,7 +312,7 @@ rem одиночный рендер с повтором при падении д
 work\render-retry.bat work\cycles\examples\scene_monkey_flat.xml 256 800 500 build\tmp\out.png
 ```
 
-Артефакты и замеры: `IMPLEMENTED.md`, `bench/results.csv`, `notes/journal.md`.
+Артефакты и замеры: `bench/results.csv`, `docs/11-full-dossier.md`.
 
 ---
 

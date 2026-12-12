@@ -43,7 +43,7 @@ date,config,scene,res,spp,time_s,vram_mb,driver,runtime,notes
 ```
 
 Правило: в CSV попадают только реальные прогоны. Если прогон не удался — строка не
-добавляется, причина пишется в `notes/journal.md`.
+добавляется, причина пишется в `docs/11-full-dossier.md`.
 
 ## Уже полученные числа (разведка)
 
