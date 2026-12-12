@@ -25,7 +25,7 @@ def find_blender_exe(path):
     for cand in (path, os.path.join(path, "blender.exe")):
         if os.path.isfile(cand) and cand.lower().endswith(".exe"):
             return cand
-    raise SystemExit("не нашёл blender.exe: %s" % path)
+    raise SystemExit("no blender.exe: %s" % path)
 
 def mask_matches(data, pos):
     for i, b in enumerate(SIGNATURE):
@@ -63,31 +63,31 @@ def main(argv=None):
     hits = find_signature(bytes(data))
     already = bytes(data).find(PATCH) >= 0
 
-    print("Blender: %s (%d байт)" % (exe, len(data)))
-    print("сигнатура непатченной функции: %d совпадений" % len(hits))
-    print("патч уже стоит: %s" % ("да" if already and not hits else "нет"))
+    print("Blender: %s (%d bytes)" % (exe, len(data)))
+    print("unpatched function signature: %d matches" % len(hits))
+    print("patch already applied: %s" % ("yes" if already and not hits else "no"))
 
     if args.check:
         return 2 if (not hits and not already) else 0
 
     if args.revert:
         if not os.path.isfile(backup):
-            print("нет резервной копии %s — откатывать нечего" % backup)
+            print("no backup %s, nothing to revert" % backup)
             return 2
         shutil.copy2(backup, exe)
-        print("восстановлен из %s" % backup)
+        print("restored from %s" % backup)
         return 0
 
     if already and not hits:
-        print("ничего делать не нужно: патч уже применён")
+        print("nothing to do: the patch is already applied")
         return 0
     if len(hits) == 0:
-        print("сигнатура не найдена — это другая сборка Blender. Нужен новый отпечаток:\n"
-              "  возьмите дизассемблер (llvm-pdbutil dump -publics blender.pdb | grep\n"
-              "  should_use_graphics_interop@HIPDevice) и обновите SIGNATURE.")
+        print("signature not found, this is a different Blender build. Get a new fingerprint:\n"
+              "  run a disassembler (llvm-pdbutil dump -publics blender.pdb | grep\n"
+              "  should_use_graphics_interop@HIPDevice) and update SIGNATURE.")
         return 2
     if len(hits) > 1:
-        print("сигнатура найдена %d раз — не патчу, чтобы не испортить бинарь" % len(hits))
+        print("signature found %d times, not patching to keep the binary intact" % len(hits))
         return 2
 
     off = hits[0]
@@ -107,27 +107,27 @@ def main(argv=None):
     except Exception:
         pass
 
-    print("функция найдена по файловому смещению 0x%X%s" %
+    print("function found at file offset 0x%X%s" %
           (off, (" (RVA 0x%X)" % rva) if rva else ""))
-    print("было: %s" % " ".join("%02X" % b for b in data[off:off + PATCH_LEN]))
+    print("before: %s" % " ".join("%02X" % b for b in data[off:off + PATCH_LEN]))
     data[off:off + PATCH_LEN] = PATCH
-    print("стало: %s" % " ".join("%02X" % b for b in data[off:off + PATCH_LEN]))
+    print("after:  %s" % " ".join("%02X" % b for b in data[off:off + PATCH_LEN]))
 
     if not args.no_backup and not os.path.isfile(backup):
         shutil.copy2(exe, backup)
-        print("резервная копия: %s" % backup)
+        print("backup: %s" % backup)
 
     try:
         with open(exe, "r+b") as f:
             f.seek(off)
             f.write(PATCH)
     except OSError as ex:
-        print("не удалось записать %s: %s (Blender запущен?)" % (exe, ex))
+        print("cannot write %s: %s (is Blender running?)" % (exe, ex))
         return 3
 
-    print("готово. Проверка: перезапустите Blender и смотрите вьюпорт;\n"
-          "откат: --revert (копия %s)." % os.path.basename(backup))
-    print("важно: после патча blender.exe его sha256 меняется — обновите мету ядра:\n"
+    print("done. Check: restart Blender and look at the viewport;\n"
+          "revert: --revert (copy %s)." % os.path.basename(backup))
+    print("note: the patch changes the blender.exe sha256, update the kernel metadata:\n"
           "  python tools/cyclesrx/build_kernel.py --blender \"%s\" --meta-only"
           % os.path.dirname(exe))
     return 0

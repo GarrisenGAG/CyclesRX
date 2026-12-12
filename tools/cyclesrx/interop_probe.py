@@ -91,7 +91,7 @@ class WNDCLASSW(ctypes.Structure):
     ]
 
 def make_gl_context():
-    """Скрытое окно + WGL-контекст. Возвращает (hwnd, hdc, hglrc, wndproc)."""
+    """Hidden window plus a WGL context. Returns (hwnd, hdc, hglrc, wndproc)."""
     hinst = kernel32.GetModuleHandleW(None)
 
     def _proc(hwnd, msg, wparam, lparam):
@@ -153,7 +153,7 @@ def make_gl_context():
 def gl_proc(name, restype, *argtypes):
     addr = opengl32.wglGetProcAddress(name.encode())
     if not addr:
-        raise OSError("GL function %s not found (не GL 1.1?)" % name)
+        raise OSError("GL function %s not found (not GL 1.1?)" % name)
     return ctypes.CFUNCTYPE(restype, *argtypes)(addr)
 
                                                                       
@@ -179,11 +179,11 @@ def main():
     ap.add_argument("--h", type=int, default=1080)
     ap.add_argument("--reps", type=int, default=20)
     ap.add_argument("--thread", action="store_true",
-                    help="зарегистрировать буфер из другого потока (без current GL-контекста)")
+                    help="register the buffer from another thread (no current GL context there)")
     ap.add_argument("--storage", action="store_true",
-                    help="создать буфер через glBufferStorage (immutable) — так делает Blender")
+                    help="create the buffer through glBufferStorage (immutable), the way Blender does")
     ap.add_argument("--stability", type=int, default=300,
-                    help="сколько циклов map/write/unmap прогнать (0 — не гонять)")
+                    help="how many map/write/unmap cycles to run (0 means none)")
     args = ap.parse_args()
 
     frame_bytes = args.w * args.h * 4
@@ -218,7 +218,7 @@ def main():
                                   ctypes.c_void_p, ctypes.c_uint)
         GL_DYNAMIC_STORAGE_BIT = 0x0100
         glBufferStorage(GL_ARRAY_BUFFER, 16 << 20, None, GL_DYNAMIC_STORAGE_BIT)
-        print("  storage        immutable (glBufferStorage), как PBO Blender 5.x")
+        print("  storage        immutable (glBufferStorage), like a PBO in Blender 5.x")
     else:
         glBufferData(GL_ARRAY_BUFFER, 16 << 20, None, GL_STREAM_DRAW)
     glFinish()
@@ -273,12 +273,12 @@ def main():
         t.join()
         rc = box["rc"]
         resource = box["res"]
-        print("  (регистрация из другого потока: current GL-контекста там нет)")
+        print("  (registration from another thread: there is no current GL context there)")
     else:
         rc = hip.hipGraphicsGLRegisterBuffer(ctypes.byref(resource), vbo.value, 0)
     hip_check(rc, "hipGraphicsGLRegisterBuffer(VBO)")
     if rc != 0:
-        print("\nВЕРДИКТ: interop НЕ работает (rc=%d); путь копированием остаётся." % rc)
+        print("\nVERDICT: interop does not work (rc=%d), the copy path stays." % rc)
         return 2
 
     hip.hipGraphicsMapResources.argtypes = [ctypes.c_uint, ctypes.POINTER(ctypes.c_void_p),
@@ -319,8 +319,8 @@ def main():
     glGetBufferSubData(GL_ARRAY_BUFFER, 0, nwords * 4, ctypes.byref(got))
     ok = got[0] == 0xA5 and got[1] == 0xA5 and got[2] == 0xA5 and got[3] == 0xA5
     bad = sum(1 for i in range(0, min(len(got), 4096), 4) if got[i] != 0xA5)
-    print("  байты в VBO    %s (первые 4 = %s, расхождений в 1-й странице: %d)"
-          % ("совпали" if ok else "НЕ совпали", list(got[:4]), bad))
+    print("  bytes in VBO   %s (first 4 = %s, mismatches in the first page: %d)"
+          % ("match" if ok else "do not match", list(got[:4]), bad))
 
                                                                   
     glBufferSubData(GL_ARRAY_BUFFER, 0, 16, struct.pack("<4I", 1, 2, 3, 4))
@@ -330,8 +330,8 @@ def main():
     out = (ctypes.c_uint * 4)()
     hip.hipMemcpy.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_size_t, ctypes.c_int]
     rc = hip.hipMemcpy(out, devptr, 16, 3)                         
-    print("  GL -> HIP      %s (rc=%d, значения %s)"
-          % ("видно" if list(out) == [1, 2, 3, 4] else "НЕ видно", rc, list(out)))
+    print("  GL to HIP      %s (rc=%d, values %s)"
+          % ("seen" if list(out) == [1, 2, 3, 4] else "not seen", rc, list(out)))
     hip.hipGraphicsUnmapResources(1, ctypes.byref(resource), None)
     ok = ok and list(out) == [1, 2, 3, 4]
 
@@ -371,7 +371,7 @@ def main():
 
                                                      
     if args.stability > 0:
-        print("== stability: %d циклов map/write/unmap ==" % args.stability)
+        print("== stability: %d map/write/unmap cycles ==" % args.stability)
         t0 = time.perf_counter()
         fails = 0
         for i in range(args.stability):
@@ -390,11 +390,11 @@ def main():
             if rc != 0:
                 fails += 1
         dt = time.perf_counter() - t0
-        print("  циклов %d, ошибок %d, %.2f мс/цикл" % (args.stability, fails,
+        print("  cycles %d, errors %d, %.2f ms/cycle" % (args.stability, fails,
                                                        dt / args.stability * 1000))
 
                           
-    print("== latency, кадр %dx%d RGBA = %.1f МБ ==" % (args.w, args.h,
+    print("== latency, frame %dx%d RGBA = %.1f MB ==" % (args.w, args.h,
                                                         frame_bytes / 1024 / 1024))
     hostbuf = ctypes.create_string_buffer(frame_bytes)
     hip.hipMalloc.argtypes = [ctypes.POINTER(ctypes.c_void_p), ctypes.c_size_t]
@@ -427,9 +427,9 @@ def main():
         hip.hipGraphicsUnmapResources(1, ctypes.byref(resource), None)
     map_ms = (time.perf_counter() - t0) / args.reps * 1000
 
-    print("  copy  (D2H+H2D, синхронно)     %7.2f мс" % copy_ms)
-    print("  interop (map+ptr+unmap)        %7.2f мс" % map_ms)
-    print("  выигрыш                        %7.2f мс на кадр" % (copy_ms - map_ms))
+    print("  copy  (D2H+H2D, synchronous)   %7.2f ms" % copy_ms)
+    print("  interop (map+ptr+unmap)        %7.2f ms" % map_ms)
+    print("  gain                           %7.2f ms per frame" % (copy_ms - map_ms))
 
     hip.hipGraphicsUnregisterResource(resource)
     hip.hipFree(dev)
@@ -438,8 +438,8 @@ def main():
     user32.ReleaseDC(hwnd, hdc)
     user32.DestroyWindow(hwnd)
 
-    print("\nВЕРДИКТ: interop %s" % ("РАБОТАЕТ (данные сходятся в обе стороны)" if ok
-                                    else "регистрируется, но данные не сходятся"))
+    print("\nVERDICT: interop %s" % ("works (data matches both ways)" if ok
+                                    else "registers but the data does not match"))
     return 0 if ok else 2
 
 if __name__ == "__main__":

@@ -36,10 +36,10 @@ def find_blender_exe(path):
                  os.path.join(os.path.dirname(path), "blender.exe")):
         if os.path.isfile(cand) and cand.lower().endswith(".exe"):
             return cand
-    raise SystemExit("не нашёл blender.exe в %s" % path)
+    raise SystemExit("no blender.exe in %s" % path)
 
 def find_source(blender_exe):
-    """Каталог cycles/source рядом с exe: <root>/<ver>/scripts/addons_core/..."""
+    """cycles/source folder next to the exe: <root>/<ver>/scripts/addons_core/..."""
     root = os.path.dirname(blender_exe)
     cands = []
     for name in sorted(os.listdir(root)) if os.path.isdir(root) else []:
@@ -50,7 +50,7 @@ def find_source(blender_exe):
     if os.path.isdir(p):
         cands.append(p)
     if not cands:
-        raise SystemExit("рядом с %s нет scripts/addons_core/cycles/source" % blender_exe)
+        raise SystemExit("no scripts/addons_core/cycles/source next to %s" % blender_exe)
                                                          
     for c in cands:
         if os.path.isfile(os.path.join(c, "kernel", "device", "hip", "kernel.cpp")):
@@ -63,7 +63,7 @@ def cycles_lib(blender_exe):
         p = os.path.join(root, name, "scripts", "addons_core", "cycles", "lib")
         if os.path.isdir(p):
             return p
-    raise SystemExit("не нашёл cycles/lib рядом с %s" % blender_exe)
+    raise SystemExit("no cycles/lib next to %s" % blender_exe)
 
 def file_version(exe):
     sys.path.insert(0, TOOLS)
@@ -74,16 +74,16 @@ def file_version(exe):
         sys.path.pop(0)
 
 def meta_matches(meta_path, exe, source):
-    """Ядро собрано ровно для этого blender.exe и этих исходников?"""
+    """Was the kernel built for exactly this blender.exe and these sources?"""
     if not os.path.isfile(meta_path):
-        return False, "меты нет"
+        return False, "no metadata"
     try:
         meta = json.load(open(meta_path, encoding="utf-8"))
     except Exception as ex:
-        return False, "мета не читается: %s" % ex
+        return False, "metadata unreadable: %s" % ex
 
     if meta.get("blender_exe_sha256") != sha256(exe):
-        return False, "sha256 blender.exe другой"
+        return False, "blender.exe sha256 differs"
 
     nfiles = 0
     nbytes = 0
@@ -92,9 +92,9 @@ def meta_matches(meta_path, exe, source):
             nfiles += 1
             nbytes += os.path.getsize(os.path.join(base, f))
     if meta.get("source_files") != nfiles or meta.get("source_bytes") != nbytes:
-        return False, "исходники изменились (%s/%s против %s/%s)" % (
+        return False, "sources changed (%s/%s against %s/%s)" % (
             meta.get("source_files"), meta.get("source_bytes"), nfiles, nbytes)
-    return True, "мета совпадает (%s)" % meta.get("blender_version", "?")
+    return True, "metadata matches (%s)" % meta.get("blender_version", "?")
 
 def run(cmd, log_path, env=None, timeout=3600):
     say("$ %s" % " ".join(cmd))
@@ -104,7 +104,7 @@ def run(cmd, log_path, env=None, timeout=3600):
                            env=env or os.environ.copy(), timeout=timeout)
         out = p.stdout.decode("utf-8", "replace")
         log.write(out)
-    say("  -> rc=%d, %.1f с, лог %s" % (p.returncode, time.time() - t0, log_path))
+    say("  -> rc=%d, %.1f s, log %s" % (p.returncode, time.time() - t0, log_path))
     return p.returncode, out
 
 def install_kernel(blender_exe, kernel, meta_path):
@@ -117,7 +117,7 @@ def install_kernel(blender_exe, kernel, meta_path):
     shim_dst = os.path.join(os.path.dirname(blender_exe), SHIM_NAME)
     if os.path.isfile(shim_src) and not os.path.isfile(shim_dst):
         shutil.copy2(shim_src, shim_dst)
-    say("ядро установлено: %s" % dst)
+    say("kernel installed: %s" % dst)
     return dst
 
 CHECK_ARGS = {
@@ -130,7 +130,7 @@ CHECK_ARGS = {
 
 def verify(blender_exe, checks, outdir, timeout):
     if checks == ["none"]:
-        say("проверки отключены (--check none)")
+        say("checks disabled (--check none)")
         return True, []
 
                                                                      
@@ -141,7 +141,7 @@ def verify(blender_exe, checks, outdir, timeout):
         runs = []
         for c in checks:
             if c not in CHECK_ARGS:
-                raise SystemExit("неизвестная проверка %r (есть: %s, full)" %
+                raise SystemExit("unknown check %r (known: %s, full)" %
                                  (c, ", ".join(sorted(CHECK_ARGS))))
             runs.append((c, [CHECK_ARGS[c]]))
 
@@ -164,11 +164,11 @@ def verify(blender_exe, checks, outdir, timeout):
         verdict = re.search(r"CYCLESRX_RESULT:\s+(\S+)", out)
         ok = rc == 0 and bool(verdict) and verdict.group(1).startswith("OK")
         ok_all = ok_all and ok
-        say("проверка %-14s %s (rc=%d, %.0f с)" %
+        say("check %-14s %s (rc=%d, %.0f s)" %
             (name, "OK" if ok else "FAIL", rc, time.time() - t_check))
 
-    say("проверки: %s | вердикт: %s" %
-        (", ".join("%s=%s" % (n, s) for n, s in results) or "нет строк",
+    say("checks: %s | verdict: %s" %
+        (", ".join("%s=%s" % (n, s) for n, s in results) or "no lines",
          "OK" if ok_all else "FAIL"))
     return ok_all, [{"name": n, "status": s} for n, s in results]
 
@@ -184,7 +184,7 @@ def main(argv=None):
                     help="skip the build, verify and package what is already built")
     ap.add_argument("--check", action="append", default=None,
                     help="verify_features check: shadow|bake|light-linking|procedural|cryptomatte|full "
-                         "(по умолчанию shadow)")
+                         "(shadow by default)")
     ap.add_argument("--no-package", action="store_true", help="do not build the zip bundle")
     ap.add_argument("--json", help="where to write the manifest (default <out>/manifest.json)")
     ap.add_argument("--timeout", type=int, default=3600, help="timeout of one stage, seconds")
@@ -198,19 +198,19 @@ def main(argv=None):
     source = find_source(exe)
     version = file_version(exe)
     say("Blender: %s" % exe)
-    say("версия:  %s, исходники: %s" % (version, source))
+    say("version: %s, sources: %s" % (version, source))
 
     kernel = os.path.join(args.out, KERNEL_NAME)
     meta_path = kernel + ".meta.json"
 
                              
     fresh, why = meta_matches(meta_path, exe, source)
-    say("мета: %s" % why)
+    say("metadata: %s" % why)
     build_needed = args.force or not fresh
     if args.skip_build:
         build_needed = False
         if not os.path.isfile(kernel):
-            say("--skip-build, но ядра %s нет — беру из dist/CyclesRX" % kernel)
+            say("--skip-build, but there is no kernel at %s, taking it from dist/CyclesRX" % kernel)
             kernel = os.path.join(ROOT, "dist", "CyclesRX", "files", KERNEL_NAME)
             meta_path = kernel + ".meta.json"
             if not os.path.isfile(kernel):
@@ -220,7 +220,7 @@ def main(argv=None):
     t_build = 0.0
     if build_needed:
         if not os.path.isfile(os.path.join(ROOT, "tools", "toolchain", "hipcc", "hipcc.py")):
-            say("нет тулчейна (tools/toolchain/hipcc) — сборка невозможна")
+            say("no toolchain (tools/toolchain/hipcc), cannot build")
             return 3
         t0 = time.time()
         rc, _ = run([PY, os.path.join(TOOLS, "build_kernel.py"),
@@ -228,13 +228,13 @@ def main(argv=None):
                     os.path.join(args.out, "build.log"), timeout=args.timeout)
         t_build = time.time() - t0
         if rc != 0 or not os.path.isfile(kernel):
-            say("СБОРКА ПРОВАЛИЛАСЬ (rc=%d)" % rc)
+            say("BUILD FAILED (rc=%d)" % rc)
             return 2
         built = True
-        say("ядро: %s (%.1f КБ, %.1f мин)" %
+        say("kernel: %s (%.1f KB, %.1f min)" %
             (os.path.basename(kernel), os.path.getsize(kernel) / 1024, t_build / 60))
     else:
-        say("сборка не нужна: ядро уже соответствует этой сборке Blender")
+        say("no build needed: the kernel already matches this Blender build")
 
                              
     if args.skip_build and os.path.dirname(kernel) != args.out:
@@ -252,7 +252,7 @@ def main(argv=None):
                      "--out", dist_dir],
                     os.path.join(args.out, "package.log"), timeout=args.timeout)
         if rc != 0:
-            say("упаковка провалилась (rc=%d)" % rc)
+            say("packaging failed (rc=%d)" % rc)
         else:
                                                                           
             import zipfile
@@ -266,7 +266,7 @@ def main(argv=None):
                         for f in sorted(files):
                             full = os.path.join(base, f)
                             z.write(full, os.path.relpath(full, dist_dir))
-                say("комплект: %s (%.1f КБ)" %
+                say("bundle: %s (%.1f KB)" %
                     (package_path, os.path.getsize(package_path) / 1024))
 
     manifest = {
@@ -289,7 +289,7 @@ def main(argv=None):
     out_json = args.json or os.path.join(args.out, "manifest.json")
     with open(out_json, "w", encoding="utf-8") as f:
         json.dump(manifest, f, ensure_ascii=False, indent=2)
-    say("манифест: %s" % out_json)
+    say("manifest: %s" % out_json)
 
     if os.environ.get("GITHUB_OUTPUT"):
         with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:
@@ -299,9 +299,9 @@ def main(argv=None):
             f.write("package=%s\n" % (package_path or ""))
 
     if not ok:
-        say("ИТОГ: проверки не прошли")
+        say("RESULT: checks failed")
         return 2
-    say("ИТОГ: OK (%s, ядро %s…)" % (version, manifest["kernel_sha256"][:12]))
+    say("RESULT: OK (%s, kernel %s...)" % (version, manifest["kernel_sha256"][:12]))
     return 0
 
 if __name__ == "__main__":
