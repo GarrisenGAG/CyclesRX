@@ -25,6 +25,7 @@
 | `verify_features_gpu.sh` | прогон сцены-комбайна на GPU с повторами |
 | `build_kernel.py` | сборка ядра gfx803 из `...\cycles\source` установленного Blender. Сам накладывает kernel-патчи (`--patches auto`: 0005, 0006, 0007 на копию исходников) и пишет `<out>.meta.json`: версия, sha256 `blender.exe`, `source_patches`. `--meta-only` обновляет мету без пересборки |
 | `patch_blender_interop.py` | снимает апстримный гейт в готовом `blender.exe`: `HIPDevice::should_use_graphics_interop` для OPENGL → true (сигнатура + `--revert`/`--check`); Vulkan/Metal остаются false |
+| `../setup/` | графический установщик `CyclesRX-Setup.exe`: один exe с ядром и шимом внутри, автоопределение Blender, установка с бэкапами, опциональный патч interop, удаление. Тихий режим `/selftest`, `/install`, `/uninstall` |
 | `interop_probe.py` | проверка HIP-GL interop: скрытое окно + WGL, регистрация PBO/текстуры, map/unmap, паритет данных, замер цены копии против interop (12.12: работает, 300/300 циклов) |
 | `ci/kernel_job.py` | CI-джоба ядра: мета → сборка → установка в Blender → `verify_features` → `package.py` → `manifest.json` (`--force`, `--skip-build`, `--check`) |
 | `package.py` | сборка `dist\CyclesRX` (установщик + артефакты) |
