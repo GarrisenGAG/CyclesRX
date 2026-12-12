@@ -319,7 +319,7 @@ function Test-KernelMeta($filesDir, $blenderVer, $exePath) {
     }
 
     if ($kernelParts.Major -ne $targetParts.Major -or $kernelParts.Minor -ne $targetParts.Minor) {
-        Write-Err2 ("ядро собрано для {0}, у вас {1}; пересоберите: python build_kernel.py --blender `"{2}`" (~8 мин)" -f $kernelVer, $blenderVer, (Split-Path -Parent $exePath))
+        Write-Err2 ("ядро собрано для {0}, у вас {1}. Комплект ядра привязан к версии Blender: либо дождитесь сборки под {1}, либо пересоберите сами — python tools/cyclesrx/build_kernel.py --blender `"{2}`" (нужен clang 17 + HIP SDK 5.7, ~8 мин, см. docs/06)." -f $kernelVer, $blenderVer, (Split-Path -Parent $exePath))
         if (-not $Force) {
             Write-Err2 'установка отменена; если ядро точно подходит — повторите с -Force.'
             return $false
@@ -494,7 +494,7 @@ function Invoke-Verify($exePath) {
     $fail = 0
     $failLines = @()
 
-    Write-Info "проверка: пробный рендер на GPU (до $VerifyAttempts попыток; падение драйвера ~50% — это норма для gfx803)..."
+    Write-Info "проверка: пробный рендер на GPU (до $VerifyAttempts попыток; падение драйвера возможно только если хук release() не встал)..."
     for ($i = 1; $i -le $VerifyAttempts; $i++) {
         if (Test-Path $tempOut) { Remove-Item $tempOut -Force }
         $env:CYCLESRX_SELFTEST_OUT = $tempOut

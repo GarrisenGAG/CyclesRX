@@ -143,3 +143,182 @@
     при одинаковых модулях). Модули, скомпилированные в разное время, побайтово
     идентичны (md5 a5233ec7...), значит падение — гонка драйвера, не код ядра.
     Рабочий обход — повтор процесса (work/render-retry.bat, work/test-gpu-matrix.sh).
+
+---
+
+## 11 декабря 2026: тени — причина найдена частично, есть рабочая правка
+
+**Дефект не в shadow_all.h, как считалось 10 декабря.** Опыты (bench/probe2.py,
+probe6.py, rx_pngstat.py; 1 spp, HIP включается явно):
+
+| Сцена | GPU vs CPU |
+|---|---|
+| сглаженная сфера | **побитово совпадает** |
+| плоская (flat) сфера | чёрная (mean 0.0003 против 0.030) |
+| плоская плоскость, size=2 | **побитово совпадает** |
+| плоскость size=5 / 10 | рябь: часть пикселей чёрная (58–87 %), часть яркая |
+| плоскость size=20 | **побитово совпадает** |
+| куб (size=2), до правки | чёрный |
+| куб, после правки | **побитово совпадает** |
+
+С `light.use_shadow=False` ЛЮБАЯ из этих сцен на GPU совпадает с CPU побитово —
+значит камера, материалы, сэмплирование света и shade_shadow исправны, ломается
+только результат `scene_intersect_shadow`.
+
+**Что уже сделано и лежит в репозитории:**
+- `patches/cycles-gfx803/0006-shadow-ray-offset-flat.patch` — для плоских
+  (несглаженных) треугольников теневой луч стартует со смещением по геометрической
+  нормали: `P += Ng * 1e-4f * (1 + len(P))`. Правка внесена и в
+  `work/cycles/src/kernel/light/sample.h`, и в исходники установленного Blender.
+- Ядро с этой правкой собрано и **установлено** в Blender
+  (`.../cycles/lib/kernel_gfx803.fatbin.zst`, 17:12). Куб и мелкие плоскости
+  стали побитово равны CPU, крупные — нет (остаточная «рябь»).
+- В приёмку добавлена проверка `shadow_direct` в `verify_features.py`
+  (`--only-shadow`): плоскость + точка, GPU vs CPU, падает при потере прямого света.
+
+**Где остановились.** Собран (но не досчитан — остановлен перед перезагрузкой)
+диагностический вариант ядра: в `kernel/integrator/intersect_shadow.h` режимы
+выбираются через `scene.cycles.transparent_max_bounces`:
+30 — сток, 31 — фиксированная visibility (не читать `shadow_path.flag` из стейта),
+33 — «никогда не перекрыто» (контроль), 34 — принудительный transparent-путь.
+Скрипт: `bench/dbg_matrix.sh` (гоняет 30/31/33/34 на probe4 при свете сверху).
+
+**Следующий шаг после перезагрузки:**
+1. `python tools/cyclesrx/build_kernel.py --blender "C:/Program Files (x86)/Steam/steamapps/common/Blender" --out build/tmp/kernel_gfx803_dbg.fatbin.zst`
+   (~9 мин), скопировать в `.../cycles/lib/kernel_gfx803.fatbin.zst`.
+2. `bash bench/dbg_matrix.sh 5` — сравнить с `bench/rx_p4_5_cpu.png`.
+   - 33 совпал с CPU → проводка исправна, виноват результат `scene_intersect`;
+   - 31 совпал → виновато чтение `shadow_path.flag` из стейта (visibility);
+   - 34 совпал → виноват noinline-вариант обхода (`traversal.h`), лечится
+     принудительным инлайном или transparent-путём.
+3. По результату — финальная правка (без диагностических веток) и пересборка.
+4. После правки ядра профиль обязан остаться: `CUEW initialization failed` —
+   это CUDA-загрузчик, к HIP не относится (записано в README комплекта).
+
+### Итог дня (11 декабря, вечер)
+
+- **Тени исправлены** — режим 34 (`transparent`-путь) дал побитовое совпадение с
+  CPU; финальные патчи `0006` + `0007`, ядро `shfix2` установлено, приёмка 17/17.
+- **GPU-денойз закрыт как невозможный:** в `OpenImageDenoise_device_hip.dll`
+  прошиты только gfx902/909/90c и RDNA+; gfx803 отвергается, флаг
+  `denoising_use_gpu` тихо откатывается на CPU.
+- **Процедурные текстуры:** добавлена проверка `--only-procedural`
+  (wave/voronoi/magic/brick/checker/noise) — GPU vs CPU, mean 3e-6.
+- **Объёмы:** замер Blender-сцены — 128 spp 2,0×, 512 spp 3,0× в пользу GPU;
+  32 spp медленнее из-за старта. Прежняя цифра 1,3× была из standalone-сборки.
+- Комплект пересобран: `dist/CyclesRX-0.2.1.zip`, ядро внутри совпадает с
+  установленным (sha256 `cd2926aa…`).
+- **Вьюпорт проверен живьём** (`viewport_check.py`, GUI): Rendered + GPU,
+  16 spp, куб освещён правильно, splash закрылся за 5 попыток (`splash=0`),
+  после прогона драйвер `Status: OK` — Code 31 не повторился.
+
+### 11 декабря, вечер: чёрное окно GUI Blender (не наш дефект)
+
+Пользователь запустил Blender из Steam — окно есть, клиентская область чёрная.
+Разбор:
+- `blender --version` → 5.3.1, sha256 `EC3F3C8B…` — та же сборка, что и мета ядра;
+- внутри Blender UI **рендерится** (`bpy.ops.screen.screenshot` из
+  `viewport_check.py` даёт нормальный кадр), но на экран не презентится;
+- проверено и не помогло: minimize/restore + resize + redraw, перезапуск DWM,
+  `--gpu-backend vulkan`, `--gpu-backend opengl` (контекст создаётся: «AMD RX 580
+  4.6.0 Core Profile», ошибок WGL нет), удаление шима `amdhip64_6.dll` из папки —
+  всё равно чёрное окно;
+- GPU `Status: OK`, `ConfigManagerErrorCode 0`, загрузка низкая.
+
+Вывод: сломан путь present (окно не получает кадр), это состояние драйвера/вывода
+на этой машине, а не комплект CyclesRX. Лечение — перезагрузка; если повторится:
+отключить HAGS/MPO (`OverlayTestMode=5`) или переустановить драйвер. Шим и ядро
+на месте (sha256 совпадают), headless-рендер по-прежнему совпадает с CPU.
+
+### 12 декабря: закрытие списка после 1.0 (interop, OCIO, CI, cryptomatte)
+
+Список из шести пунктов разобран по фактам, а не по оценкам.
+
+**Interop.** `tools/cyclesrx/interop_probe.py` (скрытое окно + WGL-контекст на том
+же GL-драйвере): `hipGLGetDevices` → device 0; `hipGraphicsGLRegisterBuffer` →
+ok; map → mapped ptr `0x404000000` (16 МБ) → unmap; данные сходятся GPU→GL и
+GL→GPU; 300/300 циклов map/write/unmap без ошибок; текстурный путь
+(`RegisterImage` + `SubResourceGetMappedArray`) тоже ok. Цена кадра 1080p RGBA:
+копия D2H+H2D 4,3–4,8 мс, map+ptr+unmap 0,03 мс. В апстриме путь выключен
+`return false` в `HIPDevice::should_use_graphics_interop` (баг драйвера 21.40,
+#92972) — патч `0008` снимает гейт под `CYCLESRX_HIP_GL_INTEROP=1`; действует
+только в пересобранном Blender, потому что display-driver в `blender.exe`.
+Оценка «2–4 недели на PBO» не понадобилась: писать нечего, код живой.
+
+**OCIO.** Пункт оказался не «выключен флагом», а сломан: в
+`app/oiio_output_driver.cpp` в `detect_known_colorspace()` всегда передавался
+`is_float=true`, а `file_format` в этой версии игнорируется — функция возвращала
+`scene_linear`, и PNG писался сырыми линейными значениями (проверено: PNG = EXR,
+max 0.0020). Патч `0009`: байтовые форматы определяются по `format_name()`,
+применяется `DisplayViewTransform` (`CYCLESRX_OCIO_CONFIG` +
+`OCIO::SetCurrentConfig`), без конфига — gamma 1/2.2. Проверка: PNG(OCIO, view
+Standard) против `srgb(EXR)` — max 0.0020, 0.00 % пикселей > 1.5/255; PNG
+(`CYCLESRX_OCIO=0`) против `gamma(EXR)` — max 0.0020; две ветки различаются на
+39 % пикселей. Заодно убрана ловушка «disabled»-конфига OCIO (null scene_linear
+ронял запись в 0-байтный файл).
+
+**CI.** `tools/cyclesrx/ci/kernel_job.py` (мета → сборка → установка → проверки →
+упаковка → `manifest.json`) и `.github/workflows/kernel-gfx803.yml`
+(`workflow_dispatch`, ежедневный `schedule`, `repository_dispatch`), раннер — эта
+же машина (`self-hosted, windows, x64, gfx803`). Локальный прогон:
+`shadow_direct=OK`, rc=0, 8.2 с, `manifest.json` с sha256 ядра.
+
+**Cryptomatte.** Новая проверка `--only-cryptomatte` (компоузер
+`CryptomatteV2` → мат объекта): mean куб 0.2131 / сфера 0.1735, GPU против CPU
+`max=0.0000`, пересечение матов 0 %. Полный прогон `verify_features.py` — 18/18 OK.
+
+**Остальное.** Мульти-GPU: `hipGetDeviceCount` = 1, второй карты нет — пункт
+непроверяем на этой машине. Бандл-тулчейн: после CI не нужен (плюс +200 МБ и
+лицензия AMD), решение — не делаем.
+
+**Шим.** Диагностика `CYCLESRX_HIP_HOOK_DIAG=1` (версия 1.1) локализовала утечку:
+`release()` зовут из деструктора `amdhip64+0x3BED90`, в массиве детей порчен
+`slot[0]` (`0x<hi32>00000000`), `slot[1]` валиден — подробности в `docs/12 §0.2`.
+
+### 12 декабря, вечер: CI поймала три дефекта в себе (и один в патчах)
+
+Полный прогон `kernel_job.py --force` сначала дал `shadow_direct=FAIL` (mean 0.214)
+на свежесобранном ядре. Разбор:
+
+- `build_kernel.py` собирал исходники Blender **без** kernel-патчей: `0005/0006/0007`
+  лежат в `patches/cycles-gfx803`, но никто их не накладывал. Это же объясняет,
+  почему `dist` мог незаметно получить «чистое» ядро;
+- попытка лечить через `git apply` провалилась молча: наши патчи в LF, исходники
+  Blender в CRLF, а внутри рабочего дерева git трактует пути от корня репозитория
+  и пропускает несовпавшие, возвращая 0. Проверено: `git apply` не меняет ни один
+  файл;
+- рабочий путь — свой накладыватель (`apply_unified_patch` в `build_kernel.py`):
+  контекст сравнивается без хвостовых пробелов/CR, EOL файла сохраняется. Сверен
+  с `patch -p2 -l -N`: результат побайтово совпал на всех трёх патчах;
+- мета была `blender_version=unknown` — джоба не передавала `--blender`;
+- `verify_features.py` принимает один `--only-*` за запуск, поэтому
+  `--only-shadow --only-cryptomatte` молча терял вторую проверку — джоба теперь
+  запускает каждую проверку отдельным процессом.
+
+Итог: `--force` даёт `shadow_direct=OK`, `cryptomatte=OK`, ядро
+`sha256 cd2926aa76e3…` — **побайтово совпало с эталонным комплектом**. Дистрибутив
+перепакован этим ядром (в `dist/ci` и `dist/CyclesRX` одинаковый файл, мета с
+`source_patches` и `blender_exe_sha256`).
+
+### 12 декабря, поздний вечер: interop в бинаре и приговор пути B
+
+**Interop.** Гейт `HIPDevice::should_use_graphics_interop` в 5.3 скомпилирован
+как «всегда false» (апстримный `return false` стоит до детекта, MSVC выбросил
+мёртвый код; функция — 0x4E байт). Снял его в бинаре:
+`tools/cyclesrx/patch_blender_interop.py` (сигнатура, обратимо, `--revert`).
+Проверка: Cycles в логе переключается с `Using naive GPU display update.` на
+`Using graphics interop GPU display update.`
+
+Дальше — две находки:
+1. Blender 5.3 здесь работает на **Vulkan**-бэкенде (`gpu.platform.backend_type_get()`),
+   а ветка `VULKAN` в `HIPDeviceGraphicsInterop` — TODO: интероп не включается.
+   С `--gpu-backend opengl` включается.
+2. В шиме теперь логируются interop-вызовы, и видно: `hipGraphicsGLRegisterBuffer(buf=42
+   flags=0) -> rc=1`. Тот же вызов из `interop_probe.py` работает и с immutable
+   буфером, и из другого потока без current-контекста — то есть рантайм не
+   виноват, драйвер не принимает ресурс, который отдаёт Blender.
+
+**Утечка.** Путь B («освободить ребёнка по vtable соседа») реализован в шиме
+(`CYCLESRX_HIP_LEAK_FIX=1`) и **отклонён по данным**: 121–123 кандидата с той же
+vtable и refcount 1, обратной ссылки на контейнер у соседа нет — однозначного
+кандидата не существует, `recovered=0`. Остаётся COV4 или патч драйвера.

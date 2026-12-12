@@ -3,9 +3,14 @@
   "blender_version": "5.3",
   "blender_dir": "5.3",
   "arch": "gfx803",
-  "built": "2026-12-09T12:20:28+03:00",
+  "built": "2026-12-12T12:59:49+03:00",
   "toolchain": "hipcc+clang17",
   "source_files": 311,
   "source_bytes": 3065193,
-  "blender_exe_sha256": "ec3f3c8b219a91de7bd6afe48d2e5dd46ce2b4e39d057b9ce6a39ba6a2df6820"
+  "source_patches": [
+    "0005-volume-albedo-unconditional.patch (kernel/integrator/shade_volume.h)",
+    "0006-shadow-ray-offset-flat.patch (kernel/light/sample.h)",
+    "0007-shadow-transparent-path.patch (kernel/integrator/intersect_shadow.h)"
+  ],
+  "blender_exe_sha256": "10caba53915e6c1333c2941dcf584a4abfa9d7bbcc278c92b3392df4037d184e"
 }

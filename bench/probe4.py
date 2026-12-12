@@ -2,6 +2,7 @@
 
   probe4.py <GPU|CPU> <out.png> <light_z>
 """
+import os
 import sys
 
 import bpy
@@ -28,6 +29,8 @@ else:
 scene.cycles.samples = 1
 scene.cycles.use_adaptive_sampling = False
 scene.cycles.use_denoising = False
+if os.environ.get("PROBE_TMB"):
+    scene.cycles.transparent_max_bounces = int(os.environ["PROBE_TMB"])
 scene.render.resolution_x = 320
 scene.render.resolution_y = 200
 scene.render.resolution_percentage = 100

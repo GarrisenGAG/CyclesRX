@@ -38,13 +38,17 @@ scene.render.image_settings.file_format = "PNG"
 scene.render.filepath = out
 scene.view_settings.view_transform = "Standard"
 
+_plane_size = float(os.environ.get("PROBE_SIZE", "10"))
 if shape == "plane":
-    bpy.ops.mesh.primitive_plane_add(size=10, location=(0, 0, 0))
+    bpy.ops.mesh.primitive_plane_add(size=_plane_size, location=(0, 0, 0))
 elif shape == "sphere":
     bpy.ops.mesh.primitive_uv_sphere_add(radius=1.0, location=(0, 0, 0))
-    bpy.ops.object.shade_smooth()
+    if os.environ.get("PROBE_FLAT") != "1":
+        bpy.ops.object.shade_smooth()
 else:
     bpy.ops.mesh.primitive_cube_add(size=2, location=(0, 0, 0))
+if os.environ.get("PROBE_SMOOTH") == "1" and shape != "sphere":
+    bpy.ops.object.shade_smooth()
 
 light_data = bpy.data.lights.new("L", type=ltype)
 light_data.energy = 1000

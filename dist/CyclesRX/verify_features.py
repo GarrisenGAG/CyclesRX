@@ -28,7 +28,8 @@
   --cpu                 сцена-комбайн на CPU (для внешнего эталона; новые
                         проверки всегда считают HIP и CPU);
   --only-bake           только baking (HIP vs CPU);
-  --only-light-linking  только light linking (HIP vs CPU).
+  --only-light-linking  только light linking (HIP vs CPU);
+  --only-cryptomatte    только Cryptomatte: мат объекта на GPU и CPU, изоляция.
 
 Печатает:
   CYCLESRX_FEATURE: <имя> OK|SKIP/FAIL <причина>
@@ -50,6 +51,9 @@ ARGS = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
 USE_CPU = "--cpu" in ARGS
 ONLY_BAKE = "--only-bake" in ARGS
 ONLY_LIGHT_LINKING = "--only-light-linking" in ARGS
+ONLY_SHADOW = "--only-shadow" in ARGS
+ONLY_PROCEDURAL = "--only-procedural" in ARGS
+ONLY_CRYPTO = "--only-cryptomatte" in ARGS
 OUT = os.environ.get("CYCLESRX_FEAT_OUT")
 if not OUT:
     OUT = os.path.join(os.environ.get("TEMP", "."), "cyclesrx_features_%s.png" % ("cpu" if USE_CPU else "gpu"))
@@ -618,6 +622,302 @@ def check_light_linking():
     return "ok", "device=%s cube=%.3f sphere=%.4f %s" % (dev_gpu, cube_lum, sphere_lum, msg)
 
 
+def check_shadow_direct():
+    """Прямой свет на плоской грани: тень не должна «съедать» освещение.
+
+    Дефект gfx803 (декабрь 2026): теневой луч на плоской (несглаженной) грани
+    считался перекрытым собственным треугольником — все грани плоскости и куба
+    чёрные, при 1 spp теряется весь прямой свет. Сглаженная сфера при этом
+    совпадает с CPU, поэтому нужна отдельная проверка именно с плоской гранью и
+    с явным compute_device_type='HIP' (иначе Blender молча рендерит на CPU и
+    проверка сравнивает CPU с CPU).
+    """
+    scene = bpy.context.scene
+    reset_render(scene)
+    clear_scene()
+    scene.view_settings.view_transform = "Standard"
+    scene.cycles.samples = 1
+    scene.cycles.use_adaptive_sampling = False
+    scene.cycles.use_denoising = False
+    scene.render.resolution_x = 320
+    scene.render.resolution_y = 200
+
+    bpy.ops.mesh.primitive_plane_add(size=10.0, location=(0, 0, 0))
+    # Намеренно НЕ shade_smooth: проверяется путь без terminator-offset.
+
+    light_data = bpy.data.lights.new("ShadowProbeLight", type="POINT")
+    light_data.energy = 1000.0
+    light_data.shadow_soft_size = 0.25
+    light_data.use_shadow = True
+    light = bpy.data.objects.new("ShadowProbeLight", light_data)
+    light.location = (4.08, 1.0, 5.9)
+    scene.collection.objects.link(light)
+
+    from mathutils import Vector
+
+    cam_data = bpy.data.cameras.new("ShadowProbeCam")
+    cam = bpy.data.objects.new("ShadowProbeCam", cam_data)
+    cam.location = (7.36, -6.93, 4.96)
+    direction = Vector((0, 0, 0)) - cam.location
+    cam.rotation_euler = direction.to_track_quat("-Z", "Y").to_euler()
+    scene.collection.objects.link(cam)
+    scene.camera = cam
+
+    def render_to(path, force_cpu):
+        dev = configure_device(scene, force_cpu=force_cpu)
+        scene.render.filepath = path
+        bpy.ops.render.render(write_still=True)
+        return dev, load_pixels(path)
+
+    tmp_gpu = os.path.join(TMP, "cyclesrx_shadow_gpu.png")
+    tmp_cpu = os.path.join(TMP, "cyclesrx_shadow_cpu.png")
+    try:
+        dev_gpu, gpu_px = render_to(tmp_gpu, False)
+    except Exception as ex:
+        return "skip", "HIP недоступен: %s" % ex
+    dev_cpu, cpu_px = render_to(tmp_cpu, True)
+
+    def mean_rgb(px):
+        rgb = [px[i] for i in range(len(px)) if i % 4 != 3]
+        return sum(rgb) / max(1, len(rgb))
+
+    lum_gpu = mean_rgb(gpu_px)
+    lum_cpu = mean_rgb(cpu_px)
+    print("CYCLESRX_SHADOW: gpu=%.6f cpu=%.6f device=%s" % (lum_gpu, lum_cpu, dev_gpu))
+
+    if lum_cpu <= 1e-4:
+        return "skip", "CPU-эталон пуст (сцена не собралась)"
+    if lum_gpu < 0.25 * lum_cpu:
+        return "fail", ("прямой свет потерян: gpu=%.6f cpu=%.6f (теневой луч "
+                        "считается перекрытым)" % (lum_gpu, lum_cpu))
+    status, msg = compare_buffers(gpu_px, cpu_px, "shadow_direct")
+    if status != "ok":
+        return status, msg
+    return "ok", "device=%s gpu=%.4f cpu=%.4f %s" % (dev_gpu, lum_gpu, lum_cpu, msg)
+
+
+def check_procedural():
+    """Процедурные текстуры: wave/voronoi/magic/brick/checker/noise на GPU vs CPU.
+
+    Раньше матрица проверяла только noise/checker/gradient — остальные
+    процедурные узлы SVM-интерпретатора оставались непокрытыми. Сцена: ряд
+    объектов, у каждого в Base Color свой узел; сравнение с CPU-рендером.
+    """
+    scene = bpy.context.scene
+    reset_render(scene)
+    clear_scene()
+    scene.view_settings.view_transform = "Standard"
+    scene.cycles.samples = 16
+    scene.cycles.use_adaptive_sampling = False
+    scene.cycles.use_denoising = False
+    scene.render.resolution_x = 480
+    scene.render.resolution_y = 200
+
+    builders = [
+        ("wave", "ShaderNodeTexWave"),
+        ("voronoi", "ShaderNodeTexVoronoi"),
+        ("magic", "ShaderNodeTexMagic"),
+        ("brick", "ShaderNodeTexBrick"),
+        ("checker", "ShaderNodeTexChecker"),
+        ("noise", "ShaderNodeTexNoise"),
+        ("musgrave_noise", "ShaderNodeTexNoise"),
+    ]
+    made = []
+    for i, (name, node_type) in enumerate(builders):
+        if not hasattr(bpy.types, node_type):
+            continue
+        x = (i - (len(builders) - 1) / 2.0) * 2.2
+        bpy.ops.mesh.primitive_cube_add(size=1.4, location=(x, 0, 0.7))
+        ob = bpy.context.active_object
+        mat = bpy.data.materials.new("Proc_%s" % name)
+        mat.use_nodes = True
+        tree = mat.node_tree
+        bsdf = tree.nodes.get("Principled BSDF")
+        tex = tree.nodes.new(node_type)
+        tex.location = (-350, 200)
+        if node_type == "ShaderNodeTexNoise":
+            # второй noise-объект — с другим seed/scale, чтобы не дублировать
+            tex.inputs["Scale"].default_value = 6.0 if name == "noise" else 2.5
+        tree.links.new(tex.outputs["Color"], bsdf.inputs["Base Color"])
+        ob.data.materials.append(mat)
+        made.append(name)
+
+    if len(made) < 3:
+        return "skip", "нет нужных процедурных узлов в этой сборке"
+
+    light_data = bpy.data.lights.new("ProcLight", type="AREA")
+    light_data.energy = 1500
+    light_data.size = 6
+    light = bpy.data.objects.new("ProcLight", light_data)
+    light.location = (0, -4, 6)
+    scene.collection.objects.link(light)
+
+    from mathutils import Vector
+
+    cam_data = bpy.data.cameras.new("ProcCam")
+    cam = bpy.data.objects.new("ProcCam", cam_data)
+    cam.location = (0, -9.5, 3.4)
+    direction = Vector((0, 0, 0.7)) - cam.location
+    cam.rotation_euler = direction.to_track_quat("-Z", "Y").to_euler()
+    scene.collection.objects.link(cam)
+    scene.camera = cam
+
+    def render_to(path, force_cpu):
+        dev = configure_device(scene, force_cpu=force_cpu)
+        scene.render.filepath = path
+        bpy.ops.render.render(write_still=True)
+        return dev, load_pixels(path)
+
+    tmp_gpu = os.path.join(TMP, "cyclesrx_proc_gpu.png")
+    tmp_cpu = os.path.join(TMP, "cyclesrx_proc_cpu.png")
+    try:
+        dev_gpu, gpu_px = render_to(tmp_gpu, False)
+    except Exception as ex:
+        return "skip", "HIP недоступен: %s" % ex
+    dev_cpu, cpu_px = render_to(tmp_cpu, True)
+
+    rgb = [gpu_px[i] for i in range(len(gpu_px)) if i % 4 != 3]
+    lum = sum(rgb) / max(1, len(rgb))
+    if lum <= 1e-4:
+        return "fail", "GPU-кадр пуст (процедурные текстуры не отрисовались)"
+
+    status, msg = compare_buffers(gpu_px, cpu_px, "procedural")
+    if status != "ok":
+        return status, msg
+    return "ok", "device=%s nodes=%s %s" % (dev_gpu, ",".join(made), msg)
+
+
+def _crypto_tree(scene, matte_id):
+    """Компоузер: Render Layers -> Cryptomatte(matte_id) -> Composite."""
+    tree = bpy.data.node_groups.new("CyclesRXCrypto_%s" % matte_id, "CompositorNodeTree")
+    rl = tree.nodes.new("CompositorNodeRLayers")
+    crypt = tree.nodes.new("CompositorNodeCryptomatteV2")
+    crypt.source = "RENDER"
+    crypt.matte_id = matte_id
+    outn = tree.nodes.new("NodeGroupOutput")
+    if hasattr(tree, "interface"):
+        tree.interface.new_socket(name="Image", in_out="OUTPUT", socket_type="NodeSocketColor")
+    tree.links.new(rl.outputs["Image"], crypt.inputs["Image"])
+    tree.links.new(crypt.outputs["Matte"], outn.inputs["Image"])
+    scene.compositing_node_group = tree
+    scene.render.use_compositing = True
+    return tree
+
+
+def check_cryptomatte():
+    """Cryptomatte: мат объекта на GPU и CPU совпадает и изолирует нужный объект.
+
+    Проверяются три вещи, каждая — по двум кадрам (HIP и CPU):
+      1. пасс `Cryptomatte Object` вообще появляется (мат не пустой);
+      2. мат куба с GPU совпадает с матом куба с CPU (паритет);
+      3. маты куба и сферы не пересекаются (куб+сфера <= 1) — значит мат
+         действительно изолирует объект, а не «светит всё подряд».
+    """
+    scene = bpy.context.scene
+    reset_render(scene)
+    clear_scene()
+
+    # пол, чтобы в кадре было что-то кроме двух объектов
+    bpy.ops.mesh.primitive_plane_add(size=14, location=(0, 0, 0))
+    bpy.context.active_object.name = "CryptoFloor"
+
+    def simple(name, value, loc):
+        bpy.ops.mesh.primitive_cube_add(size=2.0, location=loc)
+        ob = bpy.context.active_object
+        ob.name = name
+        m = bpy.data.materials.new(name + "Mat")
+        m.use_nodes = True
+        b = m.node_tree.nodes.get("Principled BSDF")
+        b.inputs["Base Color"].default_value = (value, value, value, 1.0)
+        b.inputs["Roughness"].default_value = 0.8
+        ob.data.materials.append(m)
+        return ob
+
+    cube = simple("CryptoCube", 0.8, (-1.8, 0.0, 1.0))
+    bpy.ops.mesh.primitive_uv_sphere_add(radius=1.1, location=(1.8, 0.0, 1.0))
+    sph = bpy.context.active_object
+    sph.name = "CryptoSphere"
+    sm = bpy.data.materials.new("CryptoSphereMat")
+    sm.use_nodes = True
+    sb = sm.node_tree.nodes.get("Principled BSDF")
+    sb.inputs["Base Color"].default_value = (0.2, 0.2, 0.9, 1.0)
+    sb.inputs["Roughness"].default_value = 0.8
+    sph.data.materials.append(sm)
+
+    cube.pass_index = 1
+    sph.pass_index = 2
+
+    vl = scene.view_layers[0]
+    vl.use_pass_cryptomatte_object = True
+    vl.use_pass_object_index = True
+    try:
+        vl.pass_cryptomatte_depth = 6
+    except Exception:
+        pass
+
+    # свет и камера
+    bpy.ops.object.light_add(type="AREA", location=(0.0, -4.0, 5.0))
+    bpy.context.active_object.data.energy = 800.0
+    bpy.context.active_object.data.size = 4.0
+    bpy.ops.object.camera_add(location=(0.0, -7.5, 2.2), rotation=(1.28, 0.0, 0.0))
+    scene.camera = bpy.context.active_object
+
+    scene.render.engine = "CYCLES"
+    scene.cycles.samples = max(8, min(SAMPLES, 32))
+    scene.cycles.use_adaptive_sampling = False
+    scene.cycles.use_denoising = False
+    scene.cycles.use_animated_seed = False
+    scene.cycles.seed = 0
+    scene.render.image_settings.file_format = "PNG"
+
+    def matte(device_cpu, matte_id, tag):
+        _crypto_tree(scene, matte_id)
+        configure_device(scene, force_cpu=device_cpu)
+        path = os.path.join(TMP, "cyclesrx_crypto_%s_%s.png"
+                            % (tag, "cpu" if device_cpu else "gpu"))
+        scene.render.filepath = path
+        bpy.ops.render.render(write_still=True)
+        if not os.path.isfile(path):
+            raise RuntimeError("нет файла мата %s" % path)
+        return load_pixels(path)
+
+    gpu_cube = matte(False, "CryptoCube", "cube")
+    gpu_sph = matte(False, "CryptoSphere", "sphere")
+    cpu_cube = matte(True, "CryptoCube", "cube")
+    cpu_sph = matte(True, "CryptoSphere", "sphere")
+
+    def mean_rgb(px):
+        rgb = [px[i] for i in range(len(px)) if i % 4 != 3]
+        return sum(rgb) / max(1, len(rgb))
+
+    m_cube = mean_rgb(gpu_cube)
+    m_sph = mean_rgb(gpu_sph)
+    print("CYCLESRX_CRYPTO: mean cube=%.4f sphere=%.4f (GPU)" % (m_cube, m_sph))
+    if m_cube < 0.02 or m_sph < 0.02:
+        return "fail", "мат пустой (cube=%.4f sphere=%.4f) — пасс не отработал" % (m_cube, m_sph)
+
+    for label, gpu_px, cpu_px in (("cryptomatte_cube", gpu_cube, cpu_cube),
+                                  ("cryptomatte_sphere", gpu_sph, cpu_sph)):
+        status, msg = compare_buffers(gpu_px, cpu_px, label)
+        if status != "ok":
+            return status, "%s: %s" % (label, msg)
+
+    # непересечение: мат куба и мат сферы не должны перекрываться
+    try:
+        import numpy as np
+        a = np.asarray(gpu_cube, dtype=np.float32)[0::4]
+        b = np.asarray(gpu_sph, dtype=np.float32)[0::4]
+        overlap = float((a + b > 1.0 + 2.0 / 255.0).sum()) / max(1, a.size)
+    except Exception as ex:
+        return "ok", "паритет есть, непересечение не проверено: %s" % ex
+    print("CYCLESRX_CRYPTO: overlap=%.4f%%" % (100.0 * overlap))
+    if overlap > 0.005:
+        return "fail", "маты пересекаются (%.2f%% пикселей)" % (100.0 * overlap)
+
+    return "ok", "cube=%.4f sphere=%.4f overlap=%.3f%% (GPU=CPU)" % (
+        m_cube, m_sph, 100.0 * overlap)
+
+
 def check_combo():
     """Сцена-комбайн: все фичи разом, рендер на одном устройстве (--cpu или HIP)."""
     scene = bpy.context.scene
@@ -690,10 +990,19 @@ def main():
         run_check("bake", check_bake)
     elif ONLY_LIGHT_LINKING:
         run_check("light_linking", check_light_linking)
+    elif ONLY_SHADOW:
+        run_check("shadow_direct", check_shadow_direct)
+    elif ONLY_PROCEDURAL:
+        run_check("procedural", check_procedural)
+    elif ONLY_CRYPTO:
+        run_check("cryptomatte", check_cryptomatte)
     else:
+        run_check("shadow_direct", check_shadow_direct)
+        run_check("procedural", check_procedural)
         run_check("combo", check_combo)
         run_check("bake", check_bake)
         run_check("light_linking", check_light_linking)
+        run_check("cryptomatte", check_cryptomatte)
 
     failed = [name for name, status, _ in checks if status == "fail"]
     skipped = [name for name, status, _ in checks if status == "skip"]
