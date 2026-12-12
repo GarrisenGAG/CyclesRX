@@ -4,22 +4,25 @@ A single exe. The kernel `kernel_gfx803.fatbin.zst`, its metadata and the shim
 `amdhip64_6.dll` are embedded, so nothing is downloaded. It needs .NET Framework
 4.x, which ships with Windows 10 and 11.
 
-## What it does
+## The window
 
-- Finds an installed Blender: Program Files, the Blender Foundation folder, Steam
-  libraries, `%LOCALAPPDATA%\Programs`, and a portable `blender-test` folder next
-  to the exe.
-- Shows the Blender version and compares it with the kernel metadata. On a
-  mismatch it warns and asks before going on.
-- Copies the shim next to `blender.exe` and the kernel into
-  `scripts/addons_core/cycles/lib`. Files it replaces go to `.cyclesrx\backup`,
-  and it writes `setup.ini`.
-- With the checkbox on, it removes the viewport interop gate in `blender.exe` and
-  keeps a copy as `blender.exe.cyclesrx-orig`.
-- Removal puts the original files back from the backups, reverts the patch and
-  deletes the marker folder.
-- If the Blender folder is protected, the "As administrator" button restarts the
-  installer elevated.
+One path field, filled with the Blender it found. Type or paste another folder and
+the status line follows: `5.3, installed`, `5.3, ready`, `not found`. The chevron
+on the right opens the log. That is the whole interface.
+
+Install copies the shim next to `blender.exe` and the kernel into
+`scripts/addons_core/cycles/lib`. Files it replaces go to `.cyclesrx\backup`, and
+`setup.ini` records them.
+
+Remove asks for a second click, then puts the original files back from the backups.
+A stray click costs nothing.
+
+`Patch interop` removes the viewport interop gate in `blender.exe` and keeps
+`blender.exe.cyclesrx-orig` next to it. A version mismatch also needs a second
+click: the status turns orange and names the kernel version.
+
+When the folder is not writable, `Run as administrator` shows up next to the status
+and restarts the installer elevated.
 
 ## Quiet mode
 

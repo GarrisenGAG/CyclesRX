@@ -21,7 +21,7 @@ static class Program
     [STAThread]
     static int Main(string[] args)
     {
-        if (args.Length > 0)
+        if (args.Length > 0 && args[0].StartsWith("/"))
         {
             AttachConsole(-1);
             return Cli.Run(args);
@@ -29,7 +29,9 @@ static class Program
 
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
-        Application.Run(new MainForm());
+        MainForm form = new MainForm();
+        if (args.Length > 0) form.StartPath = args[0];
+        Application.Run(form);
         return 0;
     }
 }
@@ -374,11 +376,29 @@ static class Setup
         catch { return false; }
     }
 
+    static string shimHash;
+    static string kernelHash;
+
+    static string HashBytes(byte[] data)
+    {
+        using (SHA256 sha = SHA256.Create())
+        {
+            byte[] h = sha.ComputeHash(data);
+            StringBuilder sb = new StringBuilder();
+            foreach (byte b in h) sb.Append(b.ToString("x2"));
+            return sb.ToString();
+        }
+    }
+
     public static bool Installed(BlenderInstall b)
     {
         if (b == null || b.Lib == null) return false;
-        return File.Exists(Path.Combine(b.Root, Payload.ShimFile))
-            && File.Exists(Path.Combine(b.Lib, Payload.KernelFile));
+        string shim = Path.Combine(b.Root, Payload.ShimFile);
+        string kernel = Path.Combine(b.Lib, Payload.KernelFile);
+        if (!File.Exists(shim) || !File.Exists(kernel)) return false;
+        if (shimHash == null) shimHash = HashBytes(Payload.Shim);
+        if (kernelHash == null) kernelHash = HashBytes(Payload.Kernel);
+        return Sha256(shim) == shimHash && Sha256(kernel) == kernelHash;
     }
 
     
@@ -610,117 +630,132 @@ static class Cli
 
 class MainForm : Form
 {
-    ComboBox cbFound = new ComboBox();
+    const int SmallHeight = 124;
+    const int FullHeight = 330;
+
     TextBox tbPath = new TextBox();
-    Label lbStatus = new Label();
-    CheckBox chkPatch = new CheckBox();
     Button btnBrowse = new Button();
-    Button btnRescan = new Button();
     Button btnInstall = new Button();
     Button btnRemove = new Button();
-    Button btnElevate = new Button();
-    Button btnClose = new Button();
+    CheckBox chkPatch = new CheckBox();
     ProgressBar bar = new ProgressBar();
+    Label lbStatus = new Label();
+    Button btnDetails = new Button();
+    LinkLabel linkElevate = new LinkLabel();
     TextBox log = new TextBox();
+    Timer probe = new Timer();
+    Timer confirm = new Timer();
+    ToolTip tips = new ToolTip();
     BlenderInstall current;
+    bool expanded;
+    bool confirmInstall;
+    bool confirmRemove;
 
     public MainForm()
     {
-        Text = Payload.AppTitle + ": install into Blender";
-        ClientSize = new Size(660, 520);
-        MinimumSize = new Size(660, 520);
+        Text = Payload.AppTitle;
+        FormBorderStyle = FormBorderStyle.FixedSingle;
+        MaximizeBox = false;
         StartPosition = FormStartPosition.CenterScreen;
+        ClientSize = new Size(520, SmallHeight);
         Font = new Font("Segoe UI", 9f);
+        AutoScaleMode = AutoScaleMode.Dpi;
 
-        Label title = new Label();
-        title.Text = "CyclesRX: Cycles on gfx803 (Polaris) in Blender 5.3";
-        title.Font = new Font("Segoe UI", 12f, FontStyle.Bold);
-        title.SetBounds(16, 12, 620, 26);
-        Controls.Add(title);
+        tbPath.SetBounds(12, 12, 396, 26);
+        tbPath.Font = new Font("Segoe UI", 10f);
+        tbPath.TextChanged += delegate { probe.Stop(); probe.Start(); };
+        tbPath.KeyDown += delegate(object s, KeyEventArgs e)
+        {
+            if (e.KeyCode == Keys.Enter)
+            {
+                probe.Stop();
+                Recheck();
+                e.SuppressKeyPress = true;
+            }
+        };
+        Controls.Add(tbPath);
 
-        Label sub = new Label();
-        sub.Text = "Installs two files: the HIP 6 to HIP 5.7 shim and a prebuilt Cycles kernel. " +
-                   "Optionally removes the viewport interop gate from blender.exe.";
-        sub.SetBounds(16, 40, 620, 36);
-        Controls.Add(sub);
-
-        GroupBox gb = new GroupBox();
-        gb.Text = "Blender";
-        gb.SetBounds(16, 84, 628, 150);
-        Controls.Add(gb);
-
-        Label l1 = new Label(); l1.Text = "Found:"; l1.SetBounds(14, 24, 80, 20); gb.Controls.Add(l1);
-        cbFound.SetBounds(100, 21, 400, 24);
-        cbFound.DropDownStyle = ComboBoxStyle.DropDownList;
-        cbFound.SelectedIndexChanged += delegate { if (cbFound.SelectedItem != null) { tbPath.Text = cbFound.SelectedItem.ToString().Split(new string[] { "  (" }, StringSplitOptions.None)[0]; } };
-        gb.Controls.Add(cbFound);
-        btnRescan.Text = "Scan";
-        btnRescan.SetBounds(510, 20, 100, 26);
-        btnRescan.Click += delegate { Scan(); };
-        gb.Controls.Add(btnRescan);
-
-        Label l2 = new Label(); l2.Text = "Path:"; l2.SetBounds(14, 60, 80, 20); gb.Controls.Add(l2);
-        tbPath.SetBounds(100, 57, 400, 24);
-        tbPath.TextChanged += delegate { Recheck(); };
-        gb.Controls.Add(tbPath);
-        btnBrowse.Text = "Browse...";
-        btnBrowse.SetBounds(510, 56, 100, 26);
+        btnBrowse.Text = "...";
+        btnBrowse.SetBounds(416, 11, 32, 28);
+        btnBrowse.TabStop = false;
+        tips.SetToolTip(btnBrowse, "Pick the folder where blender.exe lives");
         btnBrowse.Click += delegate { Browse(); };
-        gb.Controls.Add(btnBrowse);
-
-        lbStatus.SetBounds(14, 92, 596, 46);
-        lbStatus.ForeColor = Color.FromArgb(80, 80, 80);
-        gb.Controls.Add(lbStatus);
-
-        chkPatch.Text = "Remove the viewport interop gate from blender.exe (reversible)";
-        chkPatch.SetBounds(16, 244, 500, 22);
-        Controls.Add(chkPatch);
+        Controls.Add(btnBrowse);
 
         btnInstall.Text = "Install";
-        btnInstall.SetBounds(16, 276, 150, 34);
+        btnInstall.SetBounds(12, 50, 110, 30);
         btnInstall.Click += delegate { Run(true); };
         Controls.Add(btnInstall);
 
         btnRemove.Text = "Remove";
-        btnRemove.SetBounds(176, 276, 150, 34);
+        btnRemove.SetBounds(128, 50, 110, 30);
         btnRemove.Click += delegate { Run(false); };
         Controls.Add(btnRemove);
 
-        btnElevate.Text = "As administrator";
-        btnElevate.SetBounds(336, 276, 150, 34);
-        btnElevate.Click += delegate { Elevate(); };
-        Controls.Add(btnElevate);
+        chkPatch.Text = "Patch interop";
+        chkPatch.SetBounds(252, 54, 170, 22);
+        tips.SetToolTip(chkPatch, "Removes the viewport interop gate in blender.exe and keeps a copy next to it");
+        Controls.Add(chkPatch);
 
-        btnClose.Text = "Close";
-        btnClose.SetBounds(496, 276, 148, 34);
-        btnClose.Click += delegate { Close(); };
-        Controls.Add(btnClose);
-
-        bar.SetBounds(16, 320, 628, 16);
+        bar.SetBounds(12, 88, 496, 6);
         Controls.Add(bar);
+
+        lbStatus.SetBounds(12, 100, 280, 18);
+        lbStatus.ForeColor = SystemColors.GrayText;
+        Controls.Add(lbStatus);
+
+        linkElevate.Text = "Run as administrator";
+        linkElevate.SetBounds(296, 100, 150, 18);
+        linkElevate.Visible = false;
+        linkElevate.LinkClicked += delegate { Elevate(); };
+        Controls.Add(linkElevate);
+
+        btnDetails.Text = "▾";
+        btnDetails.SetBounds(486, 97, 22, 22);
+        btnDetails.FlatStyle = FlatStyle.Flat;
+        btnDetails.FlatAppearance.BorderSize = 0;
+        btnDetails.TabStop = false;
+        tips.SetToolTip(btnDetails, "Show details");
+        btnDetails.Click += delegate { ToggleDetails(); };
+        Controls.Add(btnDetails);
 
         log.Multiline = true;
         log.ReadOnly = true;
         log.ScrollBars = ScrollBars.Vertical;
-        log.SetBounds(16, 344, 628, 160);
-        log.BackColor = Color.White;
-        log.Font = new Font("Consolas", 8.5f);
+        log.SetBounds(12, 122, 496, 196);
+        log.Font = new Font("Consolas", 8.25f);
+        log.Visible = false;
         Controls.Add(log);
 
-        Load += delegate { Scan(); };
+        probe.Interval = 250;
+        probe.Tick += delegate { probe.Stop(); Recheck(); };
+
+        confirm.Interval = 4000;
+        confirm.Tick += delegate { ResetConfirm(); Recheck(); };
+
+        Load += delegate
+        {
+            if (tbPath.Text.Length == 0) Scan();
+            else Recheck();
+        };
+    }
+
+    public string StartPath
+    {
+        set { tbPath.Text = value; }
     }
 
     void Scan()
     {
-        cbFound.Items.Clear();
-        List<BlenderInstall> list = Locator.FindAll();
-        foreach (BlenderInstall b in list) cbFound.Items.Add(b.Display);
-        if (list.Count > 0)
+        List<BlenderInstall> found = Locator.FindAll();
+        BlenderInstall pick = null;
+        foreach (BlenderInstall b in found)
         {
-            cbFound.SelectedIndex = 0;
-            tbPath.Text = list[0].Root;
+            if (Setup.Installed(b)) { pick = b; break; }
         }
-        Append("Blender installs found: " + list.Count);
+        if (pick == null && found.Count > 0) pick = found[0];
+        if (pick != null) tbPath.Text = pick.Root;
+        Append("found " + found.Count + " install" + (found.Count == 1 ? "" : "s"));
         Recheck();
     }
 
@@ -728,101 +763,161 @@ class MainForm : Form
     {
         using (FolderBrowserDialog d = new FolderBrowserDialog())
         {
-            d.Description = "Blender folder (the one with blender.exe)";
+            d.Description = "Blender folder";
             if (tbPath.Text.Length > 0 && Directory.Exists(tbPath.Text)) d.SelectedPath = tbPath.Text;
-            if (d.ShowDialog(this) == DialogResult.OK)
-            {
-                tbPath.Text = d.SelectedPath;
-            }
+            if (d.ShowDialog(this) == DialogResult.OK) tbPath.Text = d.SelectedPath;
         }
     }
 
     void Recheck()
     {
-        current = Locator.Probe(tbPath.Text);
+        string typed = tbPath.Text.Trim();
+        current = typed.Length == 0 ? null : Locator.Probe(typed);
+
         if (current == null)
         {
-            lbStatus.Text = "No Blender at this path";
-            lbStatus.ForeColor = Color.Firebrick;
+            SetStatus(typed.Length == 0 ? "" : "not found", Color.Firebrick);
             btnInstall.Enabled = false;
             btnRemove.Enabled = false;
+            linkElevate.Visible = false;
             return;
         }
-        string warn = Setup.MetaWarning(current);
+
+        linkElevate.Visible = !Setup.Writable(current.Root);
+
+        if (!current.IsComplete)
+        {
+            SetStatus(current.Version + ", no Cycles", Color.Firebrick);
+            btnInstall.Enabled = false;
+            btnRemove.Enabled = true;
+            return;
+        }
+
+        string version = ShortVersion(current.Version);
+        string built = Payload.MetaField("blender_version");
         bool installed = Setup.Installed(current);
-        StringBuilder sb = new StringBuilder();
-        sb.Append("Blender " + (current.Version ?? "?") + ", bundle kernel: " +
-                  (Payload.MetaField("blender_version") ?? "?"));
-        if (warn != null) sb.Append("\r\nWarning: " + warn);
-        else sb.Append("\r\nVersion matches the kernel metadata");
-        sb.Append(installed ? ", bundle installed" : ", bundle not installed");
-        lbStatus.Text = sb.ToString();
-        lbStatus.ForeColor = warn == null ? Color.DarkGreen : Color.DarkOrange;
-        btnInstall.Enabled = current.IsComplete;
+        if (Setup.MetaWarning(current) != null)
+        {
+            SetStatus(version + ", kernel " + (built ?? "?") + (installed ? ", installed" : ""), Color.DarkOrange);
+        }
+        else if (installed)
+        {
+            SetStatus(version + ", installed", Color.DarkGreen);
+        }
+        else
+        {
+            SetStatus(version + ", ready", SystemColors.GrayText);
+        }
+        btnInstall.Enabled = true;
         btnRemove.Enabled = true;
     }
 
-    void Append(string s)
+    static string ShortVersion(string version)
     {
-        log.AppendText(s + "\r\n");
+        if (string.IsNullOrEmpty(version)) return "?";
+        int cut = version.IndexOf(' ');
+        return cut > 0 ? version.Substring(0, cut) : version;
+    }
+
+    void SetStatus(string text, Color color)
+    {
+        lbStatus.Text = text;
+        lbStatus.ForeColor = color;
+    }
+
+    void Append(string line)
+    {
+        log.AppendText(line + "\r\n");
+    }
+
+    void Fail(string message)
+    {
+        Append("error: " + message);
+        SetStatus("failed", Color.Firebrick);
+        if (!expanded) ToggleDetails();
     }
 
     void Run(bool install)
     {
         if (current == null) return;
-        if (install)
+
+        if (install && Setup.MetaWarning(current) != null && !confirmInstall)
         {
-            string warn = Setup.MetaWarning(current);
-            string q = "Install the bundle into:\r\n" + current.Root;
-            if (warn != null) q += "\r\n\r\n" + warn + "\r\nContinue anyway?";
-            if (MessageBox.Show(this, q, Payload.AppTitle,
-                MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return;
-        }
-        else
-        {
-            if (MessageBox.Show(this, "Remove the bundle from:\r\n" + current.Root +
-                "\r\n\r\nFiles replaced by the install come back from the backup copies.",
-                Payload.AppTitle, MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return;
+            confirmInstall = true;
+            btnInstall.Text = "Sure?";
+            SetStatus("kernel " + (Payload.MetaField("blender_version") ?? "?") + ", click again to install", Color.DarkOrange);
+            confirm.Stop();
+            confirm.Start();
+            return;
         }
 
-        SetBusy(true);
-        bool patch = chkPatch.Checked && install;
+        if (!install && !confirmRemove)
+        {
+            confirmRemove = true;
+            btnRemove.Text = "Sure?";
+            SetStatus("click again to remove", Color.DarkOrange);
+            confirm.Stop();
+            confirm.Start();
+            return;
+        }
+
+        ResetConfirm();
+        Busy(true);
         try
         {
-            if (install) Setup.Install(current, patch, true, Append, SetProgress);
+            if (install) Setup.Install(current, chkPatch.Checked, true, Append, SetProgress);
             else Setup.Uninstall(current, Append, SetProgress);
         }
         catch (UnauthorizedAccessException)
         {
-            Append("No write access. Use As administrator and try again.");
+            Fail("No write access to this folder. Run as administrator.");
         }
         catch (Exception ex)
         {
-            Append("error: " + ex.Message);
+            Fail(ex.Message);
         }
         finally
         {
-            SetBusy(false);
+            Busy(false);
             bar.Value = 0;
             Recheck();
         }
     }
 
-    void SetBusy(bool busy)
+    void ResetConfirm()
     {
+        confirm.Stop();
+        confirmInstall = false;
+        confirmRemove = false;
+        btnInstall.Text = "Install";
+        btnRemove.Text = "Remove";
+    }
+
+    void Busy(bool busy)
+    {
+        tbPath.Enabled = !busy;
+        btnBrowse.Enabled = !busy;
         btnInstall.Enabled = !busy;
         btnRemove.Enabled = !busy;
-        btnBrowse.Enabled = !busy;
-        btnRescan.Enabled = !busy;
         chkPatch.Enabled = !busy;
+        btnInstall.Text = busy ? "Working..." : "Install";
         Cursor = busy ? Cursors.WaitCursor : Cursors.Default;
         Application.DoEvents();
     }
 
-    void SetProgress(int p)
+    void SetProgress(int value)
     {
-        bar.Value = Math.Max(0, Math.Min(100, p));
+        bar.Value = Math.Max(0, Math.Min(100, value));
         Application.DoEvents();
+    }
+
+    void ToggleDetails()
+    {
+        expanded = !expanded;
+        log.Visible = expanded;
+        btnDetails.Text = expanded ? "▴" : "▾";
+        tips.SetToolTip(btnDetails, expanded ? "Hide details" : "Show details");
+        ClientSize = new Size(520, expanded ? FullHeight : SmallHeight);
     }
 
     void Elevate()
@@ -832,13 +927,13 @@ class MainForm : Form
             ProcessStartInfo psi = new ProcessStartInfo(Application.ExecutablePath);
             psi.Verb = "runas";
             psi.UseShellExecute = true;
-            if (tbPath.Text.Length > 0) psi.Arguments = "\"" + tbPath.Text + "\"";
+            psi.Arguments = "\"" + tbPath.Text + "\"";
             Process.Start(psi);
             Close();
         }
         catch (Exception ex)
         {
-            Append("cannot restart elevated: " + ex.Message);
+            Fail(ex.Message);
         }
     }
 }
