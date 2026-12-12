@@ -61,8 +61,8 @@ What the runner needs (details in `docs/06`):
 
 - HIP SDK 5.7.1 in `%CYCLESRX_HIP_SDK%`: clang 17 and the device libs, the driver
   is not needed;
-- the STL from VS 17.8 in `tools/third_party/msvc-stl-1438`, it lives in the
-  repository;
+- the STL from VS 17.8 in `tools/third_party/msvc-stl-1438`, copied out of the
+  Visual Studio install as described in `docs/06`; it is not in git;
 - `zstd_compress.exe` in `build/hip/bin`, built together with Cycles;
 - an installed Blender with the Cycles sources in
   `scripts/addons_core/cycles/source` (they are part of the Windows release) and
