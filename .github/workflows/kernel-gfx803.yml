@@ -1,0 +1,134 @@
+name: kernel-gfx803
+
+# Собирает комплект ядра под установленный Blender, проверяет его на GPU
+# (verify_features.py внутри Blender) и публикует артефакты.
+#
+# Раннер — та же машина с RX 580 (gfx803) и тулчейном из docs/06: HIP SDK 5.7
+# (clang 17), STL от VS 17.8, zstd. Метки раннера: self-hosted, windows, x64,
+# gfx803. Регистрация раннера — tools/cyclesrx/ci/README.md.
+#
+# Триггеры:
+#   * workflow_dispatch — вручную, с любым каталогом Blender;
+#   * schedule — раз в сутки: если Blender обновился, мета ядра перестанет
+#     совпадать и ядро пересоберётся само;
+#   * repository_dispatch (blender-release) — пинок извне после релиза Blender.
+
+on:
+  workflow_dispatch:
+    inputs:
+      blender:
+        description: "Каталог установки Blender на раннере (там, где blender.exe)"
+        required: false
+        default: "C:\\CyclesRX\\blender"
+      checks:
+        description: "Проверки verify_features через запятую (shadow,bake,light-linking,cryptomatte,full)"
+        required: false
+        default: "shadow,bake,light-linking,cryptomatte"
+      force:
+        description: "Пересобрать ядро, даже если мета совпадает"
+        type: boolean
+        default: false
+  schedule:
+    - cron: "17 3 * * *"
+  repository_dispatch:
+    types: [blender-release]
+
+concurrency:
+  group: kernel-gfx803
+  cancel-in-progress: false
+
+env:
+  BLENDER_DIR: ${{ github.event.inputs.blender || 'C:\CyclesRX\blender' }}
+  CHECKS: ${{ github.event.inputs.checks || 'shadow,bake,light-linking,cryptomatte' }}
+  FORCE: ${{ github.event.inputs.force || 'false' }}
+
+jobs:
+  kernel:
+    name: build + verify (${{ github.event_name }})
+    runs-on: [self-hosted, windows, x64, gfx803]
+    timeout-minutes: 120
+
+    steps:
+      - name: Забрать репозиторий
+        uses: actions/checkout@v4
+
+      - name: Версии инструментов
+        shell: pwsh
+        run: |
+          python --version
+          if ($env:CYCLESRX_HIP_SDK) {
+            $clang = Join-Path $env:CYCLESRX_HIP_SDK "bin\clang++.exe"
+            if (Test-Path $clang) { & $clang --version | Select-Object -First 1 }
+          }
+          if (-not $env:CYCLESRX_HIP_SDK) {
+            Write-Host "CYCLESRX_HIP_SDK не задан — hipcc-обёртка возьмёт путь по умолчанию"
+          }
+          if (-not (Test-Path $env:BLENDER_DIR)) {
+            throw "нет каталога Blender: $env:BLENDER_DIR (задайте input blender)"
+          }
+
+      - name: Собрать и проверить ядро
+        id: kernel
+        shell: pwsh
+        run: |
+          $args = @("tools/cyclesrx/ci/kernel_job.py",
+                    "--blender", $env:BLENDER_DIR,
+                    "--out", "dist/ci")
+          if ($env:FORCE -eq "true") { $args += "--force" }
+          foreach ($c in ($env:CHECKS -split ",")) {
+            if ($c.Trim()) { $args += @("--check", $c.Trim()) }
+          }
+          Write-Host "python $($args -join ' ')"
+          python @args
+          if ($LASTEXITCODE -ne 0) { throw "kernel_job.py вернул $LASTEXITCODE" }
+
+      - name: Артефакты ядра
+        uses: actions/upload-artifact@v4
+        with:
+          name: kernel-gfx803-${{ github.run_number }}
+          path: |
+            dist/ci/kernel_gfx803.fatbin.zst
+            dist/ci/kernel_gfx803.fatbin.zst.meta.json
+            dist/ci/manifest.json
+            dist/ci/verify_*.log
+            dist/ci/build.log
+            dist/ci/dist/*.zip
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Опубликовать комплект (тег или внешний пинок)
+        if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'repository_dispatch'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || format('kernel-{0}', github.run_number) }}
+          name: "kernel gfx803 ${{ github.run_number }}"
+          body: |
+            Комплект собран автоматически.
+            Ядро: `dist/ci/kernel_gfx803.fatbin.zst`
+            Манифест с sha256 и результатами проверок: `dist/ci/manifest.json`
+          files: |
+            dist/ci/kernel_gfx803.fatbin.zst
+            dist/ci/kernel_gfx803.fatbin.zst.meta.json
+            dist/ci/manifest.json
+            dist/ci/dist/*.zip
+          fail_on_unmatched_files: false
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Сводка
+        if: always()
+        shell: pwsh
+        run: |
+          $m = "dist/ci/manifest.json"
+          if (Test-Path $m) {
+            $j = Get-Content $m -Raw | ConvertFrom-Json
+            Add-Content $env:GITHUB_STEP_SUMMARY "### kernel gfx803"
+            Add-Content $env:GITHUB_STEP_SUMMARY ""
+            Add-Content $env:GITHUB_STEP_SUMMARY "| поле | значение |"
+            Add-Content $env:GITHUB_STEP_SUMMARY "|---|---|"
+            Add-Content $env:GITHUB_STEP_SUMMARY "| Blender | $($j.blender_version) |"
+            Add-Content $env:GITHUB_STEP_SUMMARY "| ядро sha256 | ``$($j.kernel_sha256)`` |"
+            Add-Content $env:GITHUB_STEP_SUMMARY "| размер | $($j.kernel_bytes) Б |"
+            Add-Content $env:GITHUB_STEP_SUMMARY "| сборка | $($j.build_seconds) с |"
+            Add-Content $env:GITHUB_STEP_SUMMARY "| проверки | $((($j.checks | ForEach-Object { "$($_.name)=$($_.status)" }) -join ', ')) |"
+          }

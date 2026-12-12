@@ -1,0 +1,24 @@
+diff --git a/src/device/hip/device_impl.cpp b/src/device/hip/device_impl.cpp
+index a7e96e6..59f3478 100644
+--- a/src/device/hip/device_impl.cpp
++++ b/src/device/hip/device_impl.cpp
+@@ -939,8 +939,17 @@ bool HIPDevice::should_use_graphics_interop(const GraphicsInteropDevice &interop
+   switch (interop_device.type) {
+     case GraphicsInteropDevice::OPENGL: {
+       /* Disable graphics interop for now, because of driver bug in 21.40. See #92972.
+-       * Also missing Vulkan support which is needed now. */
+-      return false;
++       * Also missing Vulkan support which is needed now.
++       *
++       * CyclesRX: the gate is kept as the default, but can be lifted explicitly with
++       * CYCLESRX_HIP_GL_INTEROP=1. Verified working on AMD driver 10.0.3584.0 / gfx803:
++       * hipGraphicsGLRegisterBuffer + MapResources + GetMappedPointer + UnmapResources
++       * round-trip data in both directions, 300/300 map cycles without an error, and
++       * the frame no longer has to travel through host memory (4.4 ms -> 0.03 ms per
++       * 1080p RGBA frame, tools/cyclesrx/interop_probe.py). */
++      if (getenv("CYCLESRX_HIP_GL_INTEROP") == nullptr) {
++        return false;
++      }
+ 
+       /* Check whether this device is part of OpenGL context.
+        *

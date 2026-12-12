@@ -1,0 +1,31 @@
+diff --git a/src/kernel/integrator/intersect_shadow.h b/src/kernel/integrator/intersect_shadow.h
+index 42be035..7f617b9 100644
+--- a/src/kernel/integrator/intersect_shadow.h
++++ b/src/kernel/integrator/intersect_shadow.h
+@@ -161,11 +161,21 @@ ccl_device void integrator_intersect_shadow(KernelGlobals kg, IntegratorShadowSt
+   const uint visibility = integrate_intersect_shadow_visibility(state);
+ 
+ #ifdef __TRANSPARENT_SHADOWS__
+-  /* TODO: compile different kernels depending on this? Especially for OptiX
+-   * conditional trace calls are bad. */
+-  const bool opaque_hit = (kernel_data.integrator.transparent_shadows) ?
+-                              integrate_intersect_shadow_transparent(kg, state, &ray, visibility) :
+-                              integrate_intersect_shadow_opaque(kg, state, &ray, visibility);
++  /* CyclesRX: always use the transparent-shadow traversal on gfx803.
++   *
++   * The opaque path (scene_intersect_shadow -> out-of-line bvh_intersect in
++   * bvh/traversal.h) reports a bogus "occluded" result on this driver/compiler
++   * combination: the bool it returns is not stable between runs, so flat
++   * surfaces lose their direct light in a pixel-dependent pattern (the very
++   * same scene renders black-and-white speckle). Verified by experiment: with
++   * the transparent path forced the render is bit-identical to CPU, while the
++   * opaque path differs on 11 % of pixels between two identical runs.
++   *
++   * bvh/shadow_all.h is inlined into this kernel and is not affected. For
++   * scenes without transparent surfaces it stops on the first opaque hit with
++   * the same outcome as the opaque path (throughput -> 0), so behaviour is
++   * unchanged apart from a small amount of extra work in the traversal. */
++  const bool opaque_hit = integrate_intersect_shadow_transparent(kg, state, &ray, visibility);
+ #else
+   const bool opaque_hit = integrate_intersect_shadow_opaque(kg, state, &ray, visibility);
+ #endif

@@ -143,6 +143,12 @@ def param_name(param):
     return m.group(1) if m else None
 
 
+INTEROP_API = ("hipGraphicsGLRegisterBuffer", "hipGraphicsGLRegisterImage",
+               "hipGraphicsMapResources", "hipGraphicsUnmapResources",
+               "hipGraphicsUnregisterResource", "hipGraphicsResourceGetMappedPointer",
+               "hipGraphicsSubResourceGetMappedArray", "hipGLGetDevices")
+
+
 def emit_forwarder(name, ret, params):
     ps = split_params(params)
     decls, args = [], []
@@ -178,7 +184,19 @@ def emit_forwarder(name, ret, params):
         out.append('    rx_missing("%s");' % name)
         out.append("    return hipErrorNotSupported;")
         out.append("  }")
-        out.append("  return rx_fw_%s(%s);" % (name, argl))
+        if name in INTEROP_API:
+            # interop-вызовы видны в журнале: по ним проверяется, что вьюпорт
+            # действительно пошёл путём регистрации PBO, а не копированием
+            out.append("  {")
+            out.append("    static int seen;")
+            out.append("    hipError_t rc = rx_fw_%s(%s);" % (name, argl))
+            out.append("    if (seen++ < 8) {")
+            out.append('      rx_log(1, "interop: %s -> rc=%%d", (int)rc);' % name)
+            out.append("    }")
+            out.append("    return rc;")
+            out.append("  }")
+        else:
+            out.append("  return rx_fw_%s(%s);" % (name, argl))
     out.append("}")
     out.append("")
     return "\n".join(out)
@@ -275,6 +293,7 @@ def main(argv=None):
              '#include "rx_api6.h"',
              "",
              "extern void *rx_fw_lookup(const char *name);",
+             "extern void rx_log(int level, const char *fmt, ...);",
              "extern void rx_missing(const char *name);",
              ""]
     for name in fwd_names:

@@ -28,6 +28,7 @@
  */
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <intrin.h>
 
 #include <stdarg.h>
 #include <stddef.h>
@@ -87,7 +88,7 @@ static int g_warm_prefix;
 static int g_emu_prefix;
 
 static FARPROC rx_sym(const char *name);
-static void rx_log(int level, const char *fmt, ...);
+void rx_log(int level, const char *fmt, ...);
 
 /* ------------------------------------------------- хук release() в драйвере
  * Причина падений: в teardown аргументов ядра драйвер обходит массив объектов
@@ -107,6 +108,7 @@ static int (*g_release_tramp)(void *);
 static int g_hook_release;
 static int g_want_hook_release;
 static long g_hook_skipped;
+static long g_hook_recovered;
 static DWORD g_hook_offset;
 static const char *g_hook_match = "none";
 static unsigned char *g_hook_fn;      /* пропатченный release() */
@@ -137,8 +139,8 @@ static void rx_status_write(void)
   if (!f) {
     return;
   }
-  fprintf(f, "installed=%d offset=0x%lX match=%s skipped=%ld\n", g_hook_release,
-          (unsigned long)g_hook_offset, g_hook_match, g_hook_skipped);
+  fprintf(f, "installed=%d offset=0x%lX match=%s skipped=%ld recovered=%ld\n", g_hook_release,
+          (unsigned long)g_hook_offset, g_hook_match, g_hook_skipped, g_hook_recovered);
   fclose(f);
 }
 
@@ -178,6 +180,298 @@ static void *rx_alloc_near(void *target, size_t size)
   return NULL;
 }
 
+/* Диагностика мусорного release(): кто зовёт, что лежит на стеке вызывающего
+ * и нет ли рядом настоящего указателя (с тем же старшим dword адреса).
+ * Включается CYCLESRX_HIP_HOOK_DIAG=1, пишет первые 40 пропусков. */
+static int g_hook_diag;
+static DWORD64 g_regs[12]; /* регистры вызывающего на входе в release() */
+
+static void rx_diag_bad_release(DWORD64 v)
+{
+  typedef USHORT(WINAPI * rx_capture_fn)(ULONG, ULONG, PVOID *, PULONG);
+  static rx_capture_fn cap;
+  HMODULE drv = GetModuleHandleA("amdhip64.dll");
+  const DWORD64 base = (DWORD64)(ULONG_PTR)drv;
+  void *frames[16];
+  USHORT n = 0;
+  unsigned i;
+  if (!cap) {
+    cap = (rx_capture_fn)GetProcAddress(GetModuleHandleA("kernel32.dll"),
+                                        "RtlCaptureStackBackTrace");
+  }
+  if (cap) {
+    n = cap(1, 16, frames, NULL);
+  }
+  rx_log(0, "REL_BAD ptr=0x%llX base=0x%llX frames=%u", (unsigned long long)v,
+         (unsigned long long)base, (unsigned)n);
+  for (i = 0; i < n; i++) {
+    DWORD64 a = (DWORD64)(ULONG_PTR)frames[i];
+    rx_log(0, "  REL frame[%u]=0x%llX (+0x%llX)", i, (unsigned long long)a,
+           (unsigned long long)((base && a >= base) ? a - base : 0));
+  }
+  {
+    static const char *rn[12] = {"rcx", "rdx", "r8 ", "r9 ", "rbx", "rsi",
+                                 "rdi", "rbp", "r12", "r13", "r14", "r15"};
+    int i;
+    for (i = 0; i < 12; i++) {
+      DWORD64 c = g_regs[i];
+      MEMORY_BASIC_INFORMATION mbi;
+      if ((c >> 32) != (v >> 32) || (c & 0xFFFFFFFFull) == 0) {
+        continue;
+      }
+      if (!VirtualQuery((void *)(ULONG_PTR)c, &mbi, sizeof(mbi)) || mbi.State != MEM_COMMIT ||
+          (mbi.Protect & (PAGE_NOACCESS | PAGE_GUARD))) {
+        continue;
+      }
+      rx_log(0, "  REL reg %s=0x%llX vtable=0x%llX refc=%d", rn[i],
+             (unsigned long long)c, (unsigned long long)*(volatile DWORD64 *)(ULONG_PTR)c,
+             *(volatile int *)(ULONG_PTR)(c + 8));
+    }
+  }
+  {
+    /* r14 часто = база массива детей (см. +0x3BED90: mov rcx,[r14+rax*8]).
+     * Ищем в нём слот с нашим испорченным значением и смотрим соседей. */
+    DWORD64 arr = g_regs[10];
+    MEMORY_BASIC_INFORMATION mbi;
+    if (arr && VirtualQuery((void *)(ULONG_PTR)arr, &mbi, sizeof(mbi)) &&
+        mbi.State == MEM_COMMIT && !(mbi.Protect & (PAGE_NOACCESS | PAGE_GUARD))) {
+      int hit = -1;
+      int k;
+      for (k = 0; k < 64; k++) {
+        if (*(volatile DWORD64 *)(ULONG_PTR)(arr + (DWORD64)k * 8) == v) {
+          hit = k;
+          break;
+        }
+      }
+      rx_log(0, "  REL arr r14=0x%llX hit=%d", (unsigned long long)arr, hit);
+      if (hit >= 0) {
+        for (k = hit > 2 ? hit - 2 : 0; k <= hit + 2 && k < 64; k++) {
+          DWORD64 e = *(volatile DWORD64 *)(ULONG_PTR)(arr + (DWORD64)k * 8);
+          DWORD64 vt = 0;
+          int rc = 0;
+          if (e && VirtualQuery((void *)(ULONG_PTR)e, &mbi, sizeof(mbi)) &&
+              mbi.State == MEM_COMMIT && !(mbi.Protect & (PAGE_NOACCESS | PAGE_GUARD))) {
+            vt = *(volatile DWORD64 *)(ULONG_PTR)e;
+            rc = *(volatile int *)(ULONG_PTR)(e + 8);
+          }
+          rx_log(0, "    REL slot[%d]=0x%llX vtable=0x%llX refc=%d", k,
+                 (unsigned long long)e, (unsigned long long)vt, rc);
+        }
+      }
+    }
+  }
+  {
+    ULONG_PTR *sp = (ULONG_PTR *)_AddressOfReturnAddress();
+    int found = 0;
+    int k;
+    for (k = 0; k < 256 && found < 8; k++) {
+      DWORD64 c = (DWORD64)sp[k];
+      MEMORY_BASIC_INFORMATION mbi;
+      DWORD64 vt;
+      if ((c >> 32) != (v >> 32) || (c & 0xFFFFFFFFull) == 0) {
+        continue;
+      }
+      if (!VirtualQuery((void *)(ULONG_PTR)c, &mbi, sizeof(mbi)) || mbi.State != MEM_COMMIT ||
+          (mbi.Protect & (PAGE_NOACCESS | PAGE_GUARD))) {
+        continue;
+      }
+      vt = *(volatile DWORD64 *)(ULONG_PTR)c;
+      if (!VirtualQuery((void *)(ULONG_PTR)vt, &mbi, sizeof(mbi)) || mbi.State != MEM_COMMIT ||
+          (mbi.Protect & (PAGE_NOACCESS | PAGE_GUARD))) {
+        continue;
+      }
+      rx_log(0, "  REL cand[%d]=0x%llX vtable=0x%llX (+0x%llX) refc=%d", k,
+             (unsigned long long)c, (unsigned long long)vt,
+             (unsigned long long)((base && vt >= base) ? vt - base : 0),
+             *(volatile int *)(ULONG_PTR)(c + 8));
+      found++;
+    }
+    if (!found) {
+      rx_log(0, "  REL cand: none on stack");
+    }
+  }
+}
+
+/* ---------------------------------------------------------------- путь B
+ *
+ * Лечение утечки без правки драйвера: если в массиве детей испорчен слот, а
+ * рядом лежит валидный сосед того же класса, ищем в куче единственный объект
+ * с vtable соседа и refcount == 1 и освобождаем его.
+ *
+ * Почему так можно: объект в слоте — ребёнок того же класса, что и сосед
+ * (деструктор обходит один массив детей), refcount 1 означает «последняя
+ * ссылка», а уникальность по vtable+refcount в арене кучи делает ошибку
+ * маловероятной. Если кандидатов 0 или больше одного — не трогаем ничего
+ * (как раньше: пропуск и рост памяти), поэтому поведение остаётся безопасным.
+ *
+ * Включается CYCLESRX_HIP_LEAK_FIX=1 (по умолчанию выключено).
+ */
+static int g_leak_fix;
+static long g_recover_skipped;
+
+static int rx_ptr_readable(DWORD64 p)
+{
+  MEMORY_BASIC_INFORMATION mbi;
+  if (!p) {
+    return 0;
+  }
+  if (!VirtualQuery((void *)(ULONG_PTR)p, &mbi, sizeof(mbi))) {
+    return 0;
+  }
+  if (mbi.State != MEM_COMMIT) {
+    return 0;
+  }
+  if (mbi.Protect & (PAGE_NOACCESS | PAGE_GUARD)) {
+    return 0;
+  }
+  if (mbi.Protect & (PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY)) {
+    return 0;
+  }
+  return 1;
+}
+
+static int rx_recover_child(DWORD64 bad)
+{
+  const DWORD64 arr = g_regs[10]; /* r14 = база массива детей (см. +0x3BED90) */
+  DWORD64 tmpl = 0;
+  DWORD64 vtable = 0;
+  DWORD64 found = 0;
+  DWORD64 cand[8];
+  int nfound = 0;
+  int refc;
+  int k;
+  SYSTEM_INFO si;
+  unsigned char *p;
+
+  if (!g_release_tramp || !arr || !rx_ptr_readable(arr)) {
+    return 0;
+  }
+  for (k = 0; k < 64; k++) {
+    DWORD64 e = *(volatile DWORD64 *)(ULONG_PTR)(arr + (DWORD64)k * 8);
+    if (e && e != bad && rx_ptr_readable(e)) {
+      tmpl = e;
+      break;
+    }
+  }
+  if (!tmpl) {
+    return 0;
+  }
+  vtable = *(volatile DWORD64 *)(ULONG_PTR)tmpl;
+  if (!rx_ptr_readable(vtable)) {
+    return 0;
+  }
+  refc = *(volatile int *)(ULONG_PTR)(tmpl + 8);
+  if (refc < 1 || refc > 4) {
+    return 0;
+  }
+
+  GetSystemInfo(&si);
+  p = (unsigned char *)si.lpMinimumApplicationAddress;
+  while (p < (unsigned char *)si.lpMaximumApplicationAddress) {
+    MEMORY_BASIC_INFORMATION mbi;
+    if (!VirtualQuery(p, &mbi, sizeof(mbi))) {
+      break;
+    }
+    if (mbi.State == MEM_COMMIT && mbi.Type == MEM_PRIVATE &&
+        ((DWORD64)(ULONG_PTR)mbi.BaseAddress >> 32) == (bad >> 32) &&
+        !(mbi.Protect & (PAGE_NOACCESS | PAGE_GUARD | PAGE_EXECUTE | PAGE_EXECUTE_READ |
+                         PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY))) {
+      DWORD64 a = ((DWORD64)(ULONG_PTR)mbi.BaseAddress + 7) & ~(DWORD64)7;
+      const DWORD64 end = (DWORD64)(ULONG_PTR)mbi.BaseAddress + mbi.RegionSize;
+      for (; a + 16 <= end; a += 8) {
+        if (*(volatile DWORD64 *)(ULONG_PTR)a != vtable) {
+          continue;
+        }
+        if (*(volatile int *)(ULONG_PTR)(a + 8) != 1) {
+          continue;
+        }
+        if (nfound < (int)(sizeof(cand) / sizeof(cand[0]))) {
+          cand[nfound] = a;
+        }
+        nfound++;
+      }
+    }
+    p = (unsigned char *)mbi.BaseAddress + mbi.RegionSize;
+    if (nfound >= (int)(sizeof(cand) / sizeof(cand[0])) * 4) {
+      break;
+    }
+  }
+
+  if (nfound >= 1) {
+    /* Уточняем по структуре: у настоящего ребёнка есть поле, указывающее на
+     * контейнер (или на массив детей). Берём смещение и значение этого поля у
+     * валидного соседа-шаблона и требуем того же от кандидата. Это уже не
+     * "похожий тип", а совпадение конкретного поля. */
+    const DWORD64 rsi = g_regs[5];
+    DWORD64 container = 0;
+    DWORD64 want = 0;
+    int off = -1;
+    DWORD64 pick = 0;
+    int hits = 0;
+    int i;
+
+    if (rsi && rx_ptr_readable(rsi)) {
+      container = *(volatile DWORD64 *)(ULONG_PTR)rsi;
+    }
+    if (rx_ptr_readable(tmpl + 0x1F8)) {
+      unsigned j;
+      for (j = 0; j < 0x200; j += 8) {
+        DWORD64 w = *(volatile DWORD64 *)(ULONG_PTR)(tmpl + j);
+        if ((container && w == container) || (rsi && w == rsi) || (arr && w == arr)) {
+          off = (int)j;
+          want = w;
+          break;
+        }
+      }
+    }
+    if (off < 0) {
+      g_recover_skipped++;
+      if (g_recover_skipped <= 5) {
+        rx_log(1, "release(): у соседа нет ссылки на контейнер — пропуск (vtable=0x%llX)",
+               (unsigned long long)vtable);
+      }
+      return 0;
+    }
+    for (i = 0; i < nfound && i < (int)(sizeof(cand) / sizeof(cand[0])); i++) {
+      if (!rx_ptr_readable(cand[i] + (DWORD64)off)) {
+        continue;
+      }
+      if (*(volatile DWORD64 *)(ULONG_PTR)(cand[i] + (DWORD64)off) == want) {
+        pick = cand[i];
+        hits++;
+      }
+    }
+    if (hits == 1) {
+      found = pick;
+    }
+    else {
+      g_recover_skipped++;
+      if (g_recover_skipped <= 5) {
+        rx_log(1, "release(): кандидатов %d, по полю +0x%X совпало %d — пропуск",
+               nfound, off, hits);
+      }
+      return 0;
+    }
+  }
+  else {
+    g_recover_skipped++;
+    if (g_recover_skipped <= 5) {
+      rx_log(1, "release(): кандидатов нет (vtable=0x%llX) — пропуск, как раньше",
+             (unsigned long long)vtable);
+    }
+    return 0;
+  }
+
+  g_release_tramp((void *)(ULONG_PTR)found);
+  g_hook_recovered++;
+  if (g_hook_recovered <= 5 || (g_hook_recovered & 0xFF) == 0) {
+    rx_log(1, "release(): освобождён восстановленный объект 0x%llX (vtable=0x%llX), всего %ld",
+           (unsigned long long)found, (unsigned long long)vtable, g_hook_recovered);
+  }
+  rx_status_write();
+  return 1;
+}
+
 static int rx_release_hook(void *p)
 {
   const DWORD64 v = (DWORD64)(ULONG_PTR)p;
@@ -193,6 +487,9 @@ static int rx_release_hook(void *p)
     }
   }
   if (bad) {
+    if (g_leak_fix && rx_recover_child(v)) {
+      return 0;
+    }
     g_hook_skipped++;
     if (g_hook_skipped <= 5) {
       rx_log(1, "release(): пропущен мусорный указатель 0x%llX (всего %ld)",
@@ -200,6 +497,9 @@ static int rx_release_hook(void *p)
     }
     if (g_hook_skipped <= 8 || (g_hook_skipped & 0xFF) == 0) {
       rx_status_write();
+    }
+    if (g_hook_diag && g_hook_skipped <= 40) {
+      rx_diag_bad_release(v);
     }
     return 0;
   }
@@ -273,20 +573,56 @@ static void rx_install_release_hook(void *dll)
     rx_log(0, "хук release(): не удалось выделить страницу рядом с драйвером");
     return;
   }
-  /* шлюз: FF 25 00 00 00 00 <imm64> — jmp qword ptr [rip+0] */
-  page[0] = 0xFF;
-  page[1] = 0x25;
-  *(DWORD *)(page + 2) = 0;
-  *(void **)(page + 6) = (void *)&rx_release_hook;
+  /* шлюз: сохраняем регистры вызывающего в g_regs и прыгаем в обработчик.
+   * Так мы видим rcx/rdx/r8/r9/rbx/rsi/rdi/rbp/r12-r15 НА ВХОДЕ в release(),
+   * пока пролог C-функции их не затёр. r11 — волатильный скретч по ABI. */
+  {
+    unsigned char *q = page;
+    const DWORD64 regs_addr = (DWORD64)(ULONG_PTR)&g_regs;
+    const DWORD64 handler_addr = (DWORD64)(ULONG_PTR)&rx_release_hook;
+    /* mov r11, imm64 */
+    *q++ = 0x49; *q++ = 0xBB; memcpy(q, &regs_addr, 8); q += 8;
+    static const unsigned char save_ops[] = {
+        0x49, 0x89, 0x0B,             /* mov [r11], rcx      (3) */
+        0x49, 0x89, 0x53, 0x08,       /* mov [r11+8], rdx    (4) */
+        0x4D, 0x89, 0x43, 0x10,       /* mov [r11+0x10], r8  (4) */
+        0x4D, 0x89, 0x4B, 0x18,       /* mov [r11+0x18], r9  (4) */
+        0x49, 0x89, 0x5B, 0x20,       /* mov [r11+0x20], rbx (4) */
+        0x49, 0x89, 0x73, 0x28,       /* mov [r11+0x28], rsi (4) */
+        0x49, 0x89, 0x7B, 0x30,       /* mov [r11+0x30], rdi (4) */
+        0x49, 0x89, 0x6B, 0x38,       /* mov [r11+0x38], rbp (4) */
+        0x4D, 0x89, 0x63, 0x40,       /* mov [r11+0x40], r12 (4) */
+        0x4D, 0x89, 0x6B, 0x48,       /* mov [r11+0x48], r13 (4) */
+        0x4D, 0x89, 0x73, 0x50,       /* mov [r11+0x50], r14 (4) */
+        0x4D, 0x89, 0x7B, 0x58,       /* mov [r11+0x58], r15 (4) */
+    };
+    memcpy(q, save_ops, sizeof(save_ops));
+    q += sizeof(save_ops);
+    *q++ = 0x49; *q++ = 0xBB; memcpy(q, &handler_addr, 8); q += 8; /* mov r11, handler */
+    *q++ = 0x41; *q++ = 0xFF; *q++ = 0xE3;                        /* jmp r11 */
+    if (q > page + 0x100) {
+      rx_log(0, "хук release(): шлюз не влез в страницу");
+      return;
+    }
+  }
 
   /* трамплин: 5 байт пролога + абсолютный jmp на fn+5 */
-  unsigned char *tramp = page + 0x40;
+  unsigned char *tramp = page + 0x100;
   memcpy(tramp, fn, 5);
   tramp[5] = 0xFF;
   tramp[6] = 0x25;
   *(DWORD *)(tramp + 7) = 0;
   *(void **)(tramp + 11) = (void *)(fn + 5);
   g_release_tramp = (int (*)(void *))tramp;
+  {
+    char hex[3 * 24 + 1];
+    int bi;
+    for (bi = 0; bi < 24; bi++) {
+      _snprintf_s(hex + bi * 3, 4, _TRUNCATE, "%02X ", (unsigned)page[bi]);
+    }
+    hex[3 * 24] = 0;
+    rx_log(1, "хук release(): шлюз[%d] %s", (int)((ULONG_PTR)&g_regs ? 1 : 0), hex);
+  }
 
   DWORD old = 0;
   if (!VirtualProtect(fn, 16, PAGE_EXECUTE_READWRITE, &old)) {
@@ -484,7 +820,7 @@ static hipStream_t g_shared_stream;
 /* Журнал                                                             */
 /* ------------------------------------------------------------------ */
 
-static void rx_log(int level, const char *fmt, ...)
+void rx_log(int level, const char *fmt, ...)
 {
   if (level > g_log_level) {
     return;
@@ -645,6 +981,8 @@ static BOOL CALLBACK rx_init_once(PINIT_ONCE once, PVOID param, PVOID *ctx)
   g_no_hostmap = rx_env_int("CYCLESRX_HIP_NO_HOSTMAP", 0);
   g_warmup = rx_env_int("CYCLESRX_HIP_WARMUP", 0);
   g_no_lmem_resize = rx_env_int("CYCLESRX_HIP_NO_LMEM_RESIZE", 0);
+  g_hook_diag = rx_env_int("CYCLESRX_HIP_HOOK_DIAG", 0);
+  g_leak_fix = rx_env_int("CYCLESRX_HIP_LEAK_FIX", 0);
   g_sync_launch = rx_env_int("CYCLESRX_HIP_SYNC_LAUNCH", 0);
   g_warm_kernels = rx_env_int("CYCLESRX_HIP_WARM_KERNELS", 0);
   g_warm_prefix = rx_env_int("CYCLESRX_HIP_WARM_PREFIX", 0);

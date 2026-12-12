@@ -1,0 +1,28 @@
+diff --git a/src/kernel/light/sample.h b/src/kernel/light/sample.h
+index 2ff81df..84dba9d 100644
+--- a/src/kernel/light/sample.h
++++ b/src/kernel/light/sample.h
+@@ -258,6 +258,23 @@ ccl_device_inline float3 shadow_ray_offset(KernelGlobals kg,
+       }
+     }
+   }
++  else if (sd->type & PRIMITIVE_TRIANGLE) {
++    /* CyclesRX: flat-shaded triangles need an explicit geometric offset on gfx803.
++     *
++     * Upstream relies on skipping the self primitive for flat triangles: the shadow ray starts
++     * exactly on the surface, and the triangle it started from is filtered out by
++     * intersection_skip_self_shadow(). With the gfx803 driver/compiler combination that filter
++     * does not work (the ray reports a hit on the surface it started from), so every shadow ray
++     * is treated as occluded: flat surfaces lose all direct light, while smooth ones survive
++     * thanks to the terminator offset above. Offsetting the origin along the geometric normal
++     * makes the trace independent of the self-intersection filter. */
++    float3 Ng = sd->Ng;
++    if (dot(Ng, L) < 0.0f) {
++      Ng = -Ng;
++    }
++    P += Ng * (1e-4f * (1.0f + len(sd->P)));
++    *r_skip_self = true;
++  }
+ 
+   return P;
+ }

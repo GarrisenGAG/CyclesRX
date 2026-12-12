@@ -1,0 +1,192 @@
+diff --git a/src/app/oiio_output_driver.cpp b/src/app/oiio_output_driver.cpp
+index f6f5548..8392590 100644
+--- a/src/app/oiio_output_driver.cpp
++++ b/src/app/oiio_output_driver.cpp
+@@ -11,8 +11,138 @@
+ #include <OpenImageIO/imagebuf.h>
+ #include <OpenImageIO/imagebufalgo.h>
+ 
++#include <cstdlib>
++#include <cstring>
++#include <mutex>
++
++#ifdef WITH_OCIO
++#  include <OpenColorIO/OpenColorIO.h>
++namespace OCIO = OCIO_NAMESPACE;
++#endif
++
+ CCL_NAMESPACE_BEGIN
+ 
++#ifdef WITH_OCIO
++/* Конфиг OCIO из CYCLESRX_OCIO_CONFIG (обычно config.ocio из Blender)
++ * публикуется как текущий — тогда его видят и detect_known_colorspace(), и
++ * сам view transform. Без переменной остаётся штатный поиск OCIO ($OCIO). */
++static void ocio_apply_env_config()
++{
++  static std::once_flag once;
++  std::call_once(once, []() {
++    const char *config_path = getenv("CYCLESRX_OCIO_CONFIG");
++    if (config_path == nullptr || config_path[0] == '\0') {
++      return;
++    }
++    try {
++      OCIO::SetCurrentConfig(OCIO::Config::CreateFromFile(config_path));
++    }
++    catch (const OCIO::Exception &) {
++      /* Нет конфига — останется fallback на gamma. */
++    }
++  });
++}
++
++/* Текущий конфиг OCIO (после ocio_apply_env_config) или nullptr. */
++static OCIO::ConstConfigRcPtr ocio_config()
++{
++  try {
++    return OCIO::GetCurrentConfig();
++  }
++  catch (const OCIO::Exception &) {
++    return OCIO::ConstConfigRcPtr();
++  }
++}
++
++static bool ocio_has_display(const OCIO::ConstConfigRcPtr &config, const char *name)
++{
++  const int count = config->getNumDisplays();
++  for (int i = 0; i < count; ++i) {
++    if (strcmp(config->getDisplay(i), name) == 0) {
++      return true;
++    }
++  }
++  return false;
++}
++
++static bool ocio_has_view(const OCIO::ConstConfigRcPtr &config,
++                          const char *display,
++                          const char *name)
++{
++  const int count = config->getNumViews(display);
++  for (int i = 0; i < count; ++i) {
++    if (strcmp(config->getView(display, i), name) == 0) {
++      return true;
++    }
++  }
++  return false;
++}
++
++/* Display-view transform scene_linear -> display. Возвращает false, если OCIO
++ * недоступен: тогда вызывающий откатывается на прежнюю gamma 1/2.2. */
++static bool ocio_display_view(OIIO::ImageBuf &buffer, string &used)
++{
++  OCIO::ConstConfigRcPtr config = ocio_config();
++  if (!config) {
++    return false;
++  }
++
++  /* У OCIO без $OCIO бывает «disabled»-конфиг без цветовых пространств:
++   * обращение к scene_linear в нём — null, и разыменование падает. */
++  if (config->getNumColorSpaces() <= 0) {
++    return false;
++  }
++  OCIO::ConstColorSpaceRcPtr scene_linear = config->getColorSpace(OCIO::ROLE_SCENE_LINEAR);
++  if (!scene_linear) {
++    return false;
++  }
++
++  const char *display = getenv("CYCLESRX_OCIO_DISPLAY");
++  if (display == nullptr || display[0] == '\0' || !ocio_has_display(config, display)) {
++    display = config->getDefaultDisplay();
++  }
++  if (display == nullptr || display[0] == '\0') {
++    return false;
++  }
++
++  const char *view = getenv("CYCLESRX_OCIO_VIEW");
++  if (view == nullptr || view[0] == '\0' || !ocio_has_view(config, display, view)) {
++    view = config->getDefaultView(display);
++  }
++  if (view == nullptr || view[0] == '\0') {
++    return false;
++  }
++
++  try {
++    OCIO::DisplayViewTransformRcPtr transform = OCIO::DisplayViewTransform::Create();
++    transform->setSrc(scene_linear->getName());
++    transform->setDisplay(display);
++    transform->setView(view);
++    OCIO::ConstCPUProcessorRcPtr processor =
++        config->getProcessor(transform)->getDefaultCPUProcessor();
++
++    for (OIIO::ImageBuf::Iterator<float> pixel(buffer); !pixel.done(); ++pixel) {
++      float rgb[3] = {pixel[0], pixel[1], pixel[2]};
++      processor->applyRGB(rgb);
++      pixel[0] = rgb[0];
++      pixel[1] = rgb[1];
++      pixel[2] = rgb[2];
++    }
++
++    const char *config_name = config->getName();
++    used = string_printf("%s/%s (OCIO %s)",
++                         display,
++                         view,
++                         (config_name != nullptr && config_name[0] != '\0') ? config_name :
++                                                                              "config");
++    return true;
++  }
++  catch (const OCIO::Exception &) {
++    return false;
++  }
++}
++#endif /* WITH_OCIO */
++
+ OIIOOutputDriver::OIIOOutputDriver(const string_view filepath,
+                                    const string_view pass,
+                                    LogFunction log)
+@@ -59,13 +189,41 @@ void OIIOOutputDriver::write_render_tile(const Tile &tile)
+                               -width * 4 * sizeof(float),
+                               AutoStride);
+ 
+-  /* Apply gamma correction for (some) non-linear file formats.
+-   * TODO: use OpenColorIO view transform if available. */
+-  if (ColorSpaceManager::detect_known_colorspace(
+-          u_colorspace_auto, "", image_output->format_name(), true) == u_colorspace_srgb)
+-  {
+-    const float g = 1.0f / 2.2f;
+-    OIIO::ImageBufAlgo::pow(image_buffer, image_buffer, {g, g, g, 1.0f});
++  /* Non-linear file formats (PNG, JPEG, ...): scene_linear -> display view.
++   * С OCIO это настоящий view transform (sRGB/AgX/Filmic из config.ocio),
++   * без OCIO — прежняя gamma 1/2.2. Форсировать gamma можно CYCLESRX_OCIO=0. */
++#ifdef WITH_OCIO
++  ocio_apply_env_config();
++#endif
++
++  /* Байтовые форматы (PNG/JPEG/BMP/TGA) несут display-referred значения,
++   * float-форматы (EXR/HDR) — линейные. Раньше здесь всегда передавался
++   * is_float=true, поэтому PNG писался линейным: ни OCIO, ни gamma не
++   * применялись вовсе. */
++  const char *format_name = image_output->format_name();
++  const bool is_byte_format = format_name != nullptr &&
++                              (strcmp(format_name, "png") == 0 ||
++                               strcmp(format_name, "jpeg") == 0 ||
++                               strcmp(format_name, "bmp") == 0 ||
++                               strcmp(format_name, "tga") == 0);
++
++  if (is_byte_format) {
++    bool applied = false;
++    const char *ocio_switch = getenv("CYCLESRX_OCIO");
++    if (ocio_switch == nullptr || atoi(ocio_switch) != 0) {
++#ifdef WITH_OCIO
++      string used;
++      applied = ocio_display_view(image_buffer, used);
++      if (applied) {
++        log_(string_printf("view transform: %s", used.c_str()));
++      }
++#endif
++    }
++    if (!applied) {
++      const float g = 1.0f / 2.2f;
++      OIIO::ImageBufAlgo::pow(image_buffer, image_buffer, {g, g, g, 1.0f});
++      log_("view transform: gamma 1/2.2 (OCIO недоступен или выключен)");
++    }
+   }
+ 
+   /* Write to disk and close */

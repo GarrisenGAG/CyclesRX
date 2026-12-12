@@ -30,6 +30,165 @@ import time
 ROOT = os.environ.get("CYCLESRX_ROOT", os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 HIPCC = os.path.join(ROOT, "tools", "toolchain", "hipcc", "hipcc.py")
 ZSTD = os.path.join(ROOT, "build", "hip", "bin", "zstd_compress.exe")
+PATCH_DIR = os.path.join(ROOT, "patches", "cycles-gfx803")
+
+
+def kernel_patches(patch_dir=PATCH_DIR):
+    """Патчи, которые меняют именно ядро (`src/kernel/...`).
+
+    Blender поставляет исходники Cycles как есть, без наших gfx803-фиксов:
+    без 0006/0007 тени на плоских гранях считаются неверно, без 0005 не
+    компилируются объёмы. Патчи 0001–0004, 0008, 0009 — host-сторона
+    (`src/device`, `src/app`, CMake), к ядру отношения не имеют.
+    """
+    result = []
+    if not os.path.isdir(patch_dir):
+        return result
+    for name in sorted(os.listdir(patch_dir)):
+        if not name.endswith(".patch"):
+            continue
+        path = os.path.join(patch_dir, name)
+        try:
+            with open(path, encoding="utf-8", errors="replace") as f:
+                text = f.read()
+        except OSError:
+            continue
+        files = []
+        for line in text.splitlines():
+            if line.startswith("diff --git "):
+                parts = line.split(" b/")
+                if len(parts) == 2:
+                    files.append(parts[1].strip())
+        if files and all(f.startswith("src/kernel/") for f in files):
+            result.append((name, path))
+    return result
+
+
+CR = chr(13)
+LF = chr(10)
+CRLF = CR + LF
+
+
+def _read_text_keep_eol(path):
+    with open(path, "rb") as f:
+        data = f.read()
+    crlf = (CR.encode() + LF.encode()) in data
+    text = data.decode("utf-8", "surrogateescape")
+    return text.replace(CRLF, LF), crlf
+
+
+def _write_text_keep_eol(path, text, crlf):
+    if crlf:
+        text = text.replace(LF, CRLF)
+    with open(path, "wb") as f:
+        f.write(text.encode("utf-8", "surrogateescape"))
+
+
+def apply_unified_patch(dest_root, patch_path, strip=2):
+    """Наложить unified-diff на файлы в dest_root вручную.
+
+    Почему не `git apply`: внутри рабочего дерева git трактует пути патча
+    относительно корня репозитория и молча пропускает несовпавшие — команда
+    возвращает 0, а файлы не меняются. Плюс наши патчи в LF, а исходники
+    Blender в CRLF, и контекст не совпадает побайтово. Здесь контекст
+    сравнивается без учёта хвостовых пробелов и CR, а EOL файла сохраняется.
+    """
+    import re as _re
+
+    with open(patch_path, encoding="utf-8", errors="surrogateescape") as f:
+        lines = f.read().splitlines()
+
+    i = 0
+    touched = []
+    while i < len(lines):
+        if not lines[i].startswith("diff --git "):
+            i += 1
+            continue
+        i += 1
+        while i < len(lines) and not lines[i].startswith("--- "):
+            i += 1
+        if i >= len(lines):
+            break
+        old_path = lines[i][4:].split("\t")[0].strip()
+        i += 1
+        new_path = lines[i][4:].split("\t")[0].strip()
+        i += 1
+        rel = "/".join(new_path.split("/")[strip:])
+        target = os.path.join(dest_root, rel)
+        if not os.path.isfile(target):
+            raise SystemExit("патч %s: нет файла %s" % (os.path.basename(patch_path), target))
+
+        text, crlf = _read_text_keep_eol(target)
+        src = text.split("\n")
+        delta = 0
+        while i < len(lines) and lines[i].startswith("@@"):
+            m = _re.match(r"@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@", lines[i])
+            if not m:
+                raise SystemExit("патч %s: не разобран заголовок %r" %
+                                 (os.path.basename(patch_path), lines[i]))
+            old_start = int(m.group(1))
+            old_count = int(m.group(2) or 1)
+            i += 1
+            body = []
+            while i < len(lines) and lines[i][:1] in (" ", "+", "-", "\\"):
+                body.append(lines[i])
+                i += 1
+
+            pos = old_start - 1 + delta
+            consumed = 0
+            for hl in body:
+                tag, content = hl[:1], hl[1:]
+                if tag == "\\":
+                    continue
+                if tag == " ":
+                    if pos >= len(src) or src[pos].rstrip() != content.rstrip():
+                        raise SystemExit(
+                            "патч %s не лёг: %s:%d\n  ожидалось: %r\n  в файле:   %r"
+                            % (os.path.basename(patch_path), rel, pos + 1,
+                               content.rstrip(), src[pos].rstrip() if pos < len(src) else None))
+                    pos += 1
+                    consumed += 1
+                elif tag == "-":
+                    if pos >= len(src) or src[pos].rstrip() != content.rstrip():
+                        raise SystemExit(
+                            "патч %s не лёг: %s:%d (удаление)\n  ожидалось: %r\n  в файле:   %r"
+                            % (os.path.basename(patch_path), rel, pos + 1,
+                               content.rstrip(), src[pos].rstrip() if pos < len(src) else None))
+                    del src[pos]
+                    consumed += 1
+                    delta -= 1
+                elif tag == "+":
+                    src.insert(pos, content)
+                    pos += 1
+                    delta += 1
+            if consumed != old_count:
+                raise SystemExit("патч %s: гун ожидал %d строк, разобрано %d"
+                                 % (os.path.basename(patch_path), old_count, consumed))
+
+        _write_text_keep_eol(target, "\n".join(src), crlf)
+        touched.append(rel)
+    return touched
+
+
+def prepare_patched_source(src, work_dir):
+    """Копия исходников с наложенными kernel-патчами (a/src/... -> kernel/...).
+
+    Исходники Blender трогать нельзя (это установка пользователя), поэтому
+    собираем из копии. Если патч не лёг — это ошибка, а не повод собрать ядро
+    без фиксов: иначе молча получится kernel с неправильными тенями.
+    """
+    import shutil
+
+    dest = os.path.join(work_dir, "src-patched")
+    if os.path.isdir(dest):
+        shutil.rmtree(dest)
+    os.makedirs(work_dir, exist_ok=True)
+    shutil.copytree(src, dest)
+    applied = []
+    for name, path in kernel_patches():
+        touched = apply_unified_patch(dest, path, strip=2)
+        applied.append("%s (%s)" % (name, ", ".join(touched)))
+    return dest, applied
 
 
 def find_source_from_blender(blender_dir):
@@ -195,8 +354,10 @@ def write_meta(out, args, src):
         "source_files": files,
         "source_bytes": size,
     }
-    # --meta-only не пересобирает ядро: сохраняем исходное время сборки.
+    # --meta-only не пересобирает ядро: сохраняем исходное время сборки и
+    # список наложенных патчей (их в этом режиме не пересчитывают).
     path = out + ".meta.json"
+    old = {}
     if os.path.isfile(path):
         try:
             with open(path, encoding="utf-8") as f:
@@ -204,7 +365,10 @@ def write_meta(out, args, src):
             if old.get("built"):
                 meta["built"] = old["built"]
         except (OSError, ValueError):
-            pass
+            old = {}
+    patches = getattr(args, "source_patches", None) or old.get("source_patches") or []
+    if patches:
+        meta["source_patches"] = patches
     digest = exe_sha256(exe)
     if digest:
         meta["blender_exe_sha256"] = digest
@@ -230,6 +394,10 @@ def main(argv=None):
     ap.add_argument("--meta-only", action="store_true",
                     help="не компилировать: только перезаписать <out>.meta.json "
                          "(например, после обновления Blender)")
+    ap.add_argument("--patches", choices=("auto", "none"), default="auto",
+                    help="auto — наложить kernel-патчи из patches/cycles-gfx803 на копию "
+                         "исходников (по умолчанию), none — собирать как есть")
+    ap.add_argument("--patch-dir", default=PATCH_DIR, help="каталог с патчами")
     args = ap.parse_args(argv)
 
     src = args.source or (find_source_from_blender(args.blender) if args.blender else None)
@@ -237,13 +405,25 @@ def main(argv=None):
         sys.stderr.write("Не найден каталог cycles/source с kernel/device/hip/kernel.cpp\n")
         return 2
 
+    # Метаданные описывают исходники Blender как есть (по ним установщик сверяет
+    # версию), а компилируем — копию с нашими kernel-патчами.
+    stats_src = src
+    args.source_patches = []
+    if args.patches == "auto" and not args.meta_only:
+        src, args.source_patches = prepare_patched_source(
+            src, os.path.join(ROOT, "build", "tmp", "kernel-src"))
+        if args.source_patches:
+            print("Патчи ядра: %s" % ", ".join(args.source_patches))
+        else:
+            print("Патчи ядра: нет (в %s нечего накладывать)" % args.patch_dir)
+
     out = args.out or os.path.join(ROOT, "build", "tmp", "kernel_%s.fatbin.zst" % args.arch)
     if args.meta_only:
         if not os.path.isfile(out):
             sys.stderr.write("--meta-only: нет готового ядра %s\n" % out)
             return 2
         print("Метаданные без пересборки: %s" % out)
-        return 0 if write_meta(out, args, src) else 3
+        return 0 if write_meta(out, args, stats_src) else 3
     raw = out[:-4] if out.endswith(".zst") else out + ".fatbin"
     os.makedirs(os.path.dirname(os.path.abspath(raw)), exist_ok=True)
 
@@ -291,7 +471,7 @@ def main(argv=None):
         return proc.returncode
     print("Сжато: %s (%d байт)" % (out, os.path.getsize(out)))
     try:
-        write_meta(out, args, src)
+        write_meta(out, args, stats_src)
     except OSError as ex:
         # без меты ядро остаётся годным, но установщик не проверит версию Blender
         sys.stderr.write("предупреждение: не удалось записать метаданные %s.meta.json: %s\n"

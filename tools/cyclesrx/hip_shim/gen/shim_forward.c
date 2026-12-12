@@ -7,6 +7,7 @@
 #include "rx_api6.h"
 
 extern void *rx_fw_lookup(const char *name);
+extern void rx_log(int level, const char *fmt, ...);
 extern void rx_missing(const char *name);
 
 typedef hipError_t (HIPAPI *rx_t_hipGetErrorName)(hipError_t error, const char** pStr);
@@ -1293,7 +1294,14 @@ __declspec(dllexport) hipError_t HIPAPI hipGraphicsUnregisterResource(hipGraphic
     rx_missing("hipGraphicsUnregisterResource");
     return hipErrorNotSupported;
   }
-  return rx_fw_hipGraphicsUnregisterResource(resource);
+  {
+    static int seen;
+    hipError_t rc = rx_fw_hipGraphicsUnregisterResource(resource);
+    if (seen++ < 8) {
+      rx_log(1, "interop: hipGraphicsUnregisterResource -> rc=%d", (int)rc);
+    }
+    return rc;
+  }
 }
 
 typedef hipError_t (HIPAPI *rx_t_hipGraphicsMapResources)(unsigned int count, hipGraphicsResource* resources, hipStream_t hStream);
@@ -1307,7 +1315,14 @@ __declspec(dllexport) hipError_t HIPAPI hipGraphicsMapResources(unsigned int cou
     rx_missing("hipGraphicsMapResources");
     return hipErrorNotSupported;
   }
-  return rx_fw_hipGraphicsMapResources(count, resources, hStream);
+  {
+    static int seen;
+    hipError_t rc = rx_fw_hipGraphicsMapResources(count, resources, hStream);
+    if (seen++ < 8) {
+      rx_log(1, "interop: hipGraphicsMapResources -> rc=%d", (int)rc);
+    }
+    return rc;
+  }
 }
 
 typedef hipError_t (HIPAPI *rx_t_hipGraphicsUnmapResources)(unsigned int count, hipGraphicsResource* resources, hipStream_t hStream);
@@ -1321,7 +1336,14 @@ __declspec(dllexport) hipError_t HIPAPI hipGraphicsUnmapResources(unsigned int c
     rx_missing("hipGraphicsUnmapResources");
     return hipErrorNotSupported;
   }
-  return rx_fw_hipGraphicsUnmapResources(count, resources, hStream);
+  {
+    static int seen;
+    hipError_t rc = rx_fw_hipGraphicsUnmapResources(count, resources, hStream);
+    if (seen++ < 8) {
+      rx_log(1, "interop: hipGraphicsUnmapResources -> rc=%d", (int)rc);
+    }
+    return rc;
+  }
 }
 
 typedef hipError_t (HIPAPI *rx_t_hipGraphicsResourceGetMappedPointer)(hipDeviceptr_t* pDevPtr, size_t* pSize, hipGraphicsResource resource);
@@ -1335,7 +1357,14 @@ __declspec(dllexport) hipError_t HIPAPI hipGraphicsResourceGetMappedPointer(hipD
     rx_missing("hipGraphicsResourceGetMappedPointer");
     return hipErrorNotSupported;
   }
-  return rx_fw_hipGraphicsResourceGetMappedPointer(pDevPtr, pSize, resource);
+  {
+    static int seen;
+    hipError_t rc = rx_fw_hipGraphicsResourceGetMappedPointer(pDevPtr, pSize, resource);
+    if (seen++ < 8) {
+      rx_log(1, "interop: hipGraphicsResourceGetMappedPointer -> rc=%d", (int)rc);
+    }
+    return rc;
+  }
 }
 
 typedef hipError_t (HIPAPI *rx_t_hipGraphicsGLRegisterBuffer)(hipGraphicsResource* pCudaResource, GLuint buffer, unsigned int Flags);
@@ -1349,7 +1378,14 @@ __declspec(dllexport) hipError_t HIPAPI hipGraphicsGLRegisterBuffer(hipGraphicsR
     rx_missing("hipGraphicsGLRegisterBuffer");
     return hipErrorNotSupported;
   }
-  return rx_fw_hipGraphicsGLRegisterBuffer(pCudaResource, buffer, Flags);
+  {
+    static int seen;
+    hipError_t rc = rx_fw_hipGraphicsGLRegisterBuffer(pCudaResource, buffer, Flags);
+    if (seen++ < 8) {
+      rx_log(1, "interop: hipGraphicsGLRegisterBuffer(buf=%u flags=%u) -> rc=%d", (unsigned)buffer, (unsigned)Flags, (int)rc);
+    }
+    return rc;
+  }
 }
 
 typedef hipError_t (HIPAPI *rx_t_hipGLGetDevices)(unsigned int* pHipDeviceCount, int* pHipDevices, unsigned int hipDeviceCount, hipGLDeviceList deviceList);
@@ -1363,7 +1399,14 @@ __declspec(dllexport) hipError_t HIPAPI hipGLGetDevices(unsigned int* pHipDevice
     rx_missing("hipGLGetDevices");
     return hipErrorNotSupported;
   }
-  return rx_fw_hipGLGetDevices(pHipDeviceCount, pHipDevices, hipDeviceCount, deviceList);
+  {
+    static int seen;
+    hipError_t rc = rx_fw_hipGLGetDevices(pHipDeviceCount, pHipDevices, hipDeviceCount, deviceList);
+    if (seen++ < 8) {
+      rx_log(1, "interop: hipGLGetDevices -> rc=%d", (int)rc);
+    }
+    return rc;
+  }
 }
 
 typedef hipError_t (HIPAPI *rx_t_hipImportExternalMemory)(hipExternalMemory_t* extMem_out, const hipExternalMemoryHandleDesc* memHandleDesc);
