@@ -10,22 +10,27 @@
 
 Что нового в 1.0
 ----------------
-  * Тени на плоских гранях (плоскость, куб): раньше они теряли весь прямой свет.
-    Теперь теневые лучи идут инлайновым путём, а для плоских треугольников начало
-    луча смещается по нормали — GPU-кадр совпадает с CPU.
-  * Ядро больше не нужно собирать руками: CI-джоба (`tools/cyclesrx/ci`,
-    `.github/workflows/kernel-gfx803.yml`) собирает `kernel_gfx803` из исходников
-    установленного Blender, накладывает kernel-патчи, прогоняет проверки на GPU
-    и пакует комплект. Сборка воспроизводима побайтово.
-  * Приёмка расширена: `--only-cryptomatte` (мат объекта, GPU = CPU) и
-    `--only-procedural`, `--only-shadow`, `--only-bake`, `--only-light-linking`.
-  * Standalone Cycles пишет PNG/JPEG с настоящим view transform (OCIO, при
-    отсутствии конфига — gamma 1/2.2); раньше PNG уходил сырым линейным.
-  * shim 1.2: журнал interop-вызовов (`interop: ... -> rc=N`) и диагностика
-    утечки `release()` (`CYCLESRX_HIP_HOOK_DIAG=1`, `CYCLESRX_HIP_LEAK_FIX=1`).
-  * Вьюпортный interop: гейт в `blender.exe` снимается
-    `tools/cyclesrx/patch_blender_interop.py`; по умолчанию вьюпорт, как и
-    раньше, обновляется копированием кадра (см. `docs/12 §13.1`).
+  Тени на плоских гранях (плоскость, куб) больше не теряют весь прямой свет:
+  теневые лучи идут инлайновым путём, для плоских треугольников начало луча
+  смещается по нормали, GPU-кадр совпадает с CPU.
+
+  Ядро не нужно собирать руками. CI-джоба (tools/cyclesrx/ci,
+  .github/workflows/kernel-gfx803.yml) собирает kernel_gfx803 из исходников
+  установленного Blender, накладывает kernel-патчи, прогоняет проверки на GPU
+  и пакует комплект. Сборка воспроизводится побайтово.
+
+  Приёмка выросла: --only-cryptomatte (мат объекта, GPU против CPU) плюс
+  --only-procedural, --only-shadow, --only-bake и --only-light-linking.
+
+  Standalone Cycles пишет PNG и JPEG с настоящим view transform: OCIO, а без
+  конфига гамма 1/2.2. Раньше PNG уходил сырым линейным.
+
+  shim 1.2: журнал interop-вызовов (interop: ... -> rc=N) и диагностика утечки
+  release() (CYCLESRX_HIP_HOOK_DIAG=1, CYCLESRX_HIP_LEAK_FIX=1).
+
+  Вьюпортный interop: гейт в blender.exe снимается скриптом
+  tools/cyclesrx/patch_blender_interop.py. По умолчанию вьюпорт, как и раньше,
+  обновляется копированием кадра (подробности в docs/12 §13.1).
 
 Из чего состоит
 ---------------
