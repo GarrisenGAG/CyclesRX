@@ -5,7 +5,7 @@ Cycles GPU rendering on AMD Polaris (gfx803) in Blender 5.3.
 AMD dropped gfx803 from ROCm in 4.5 and from LLVM in 18, which left Polaris
 cards without a Cycles GPU path. The HIP runtime that ships with the normal
 Adrenalin driver is still HIP 5.7, and that runtime still executes gfx803 code
-objects — I checked that before writing anything else. CyclesRX is what came
+objects. I checked that before writing anything else. CyclesRX is what came
 out of it: a small `amdhip64_6.dll` that translates what Blender's Cycles asks
 for into what the driver exposes, plus a Cycles kernel compiled for gfx803.
 Blender itself is not modified: two files are added, and the installer can
@@ -26,7 +26,7 @@ CPU.
 The feature scene in `tools/cyclesrx/verify_features.py` turns on twelve of
 those at once. At 320×200 and 32 samples it renders in 4.6 s on the RX 580 and
 7.97 s on a Xeon E5-2650 v2 (8 threads). The images differ by at most 5/255 on
-0.02 % of pixels — sampling noise and denoising, not a different integrator.
+0.02 % of pixels, which is sampling noise and denoising, not a different integrator.
 
 That gap is small because the frame is small: GPU start-up costs half a second
 to a second even with a precompiled kernel. On a normal render it looks like
@@ -62,7 +62,7 @@ fingerprint is missing, the installer warns instead of failing quietly, and
 `Render-Retry.cmd` still covers that case.
 
 **The shadows are not.** The shadow-ray traversal returns false hits, so lit
-surfaces can render with no direct light at all — 83 % of a plain lit plane,
+surfaces can render with no direct light at all: 83 % of a plain lit plane,
 99.8 % with the light directly overhead, against 0 % on the CPU. With shadow
 casting switched off the GPU frame matches the CPU bit for bit, so the rest of
 the pipeline is correct. What has been ruled out is listed in
@@ -165,7 +165,7 @@ rem assemble dist\CyclesRX
 python tools\cyclesrx\package.py --kernel build\tmp\kernel_gfx803.fatbin.zst
 ```
 
-The kernel build needs HIP SDK 5.7.1 (ROCm components only — installing its
+The kernel build needs HIP SDK 5.7.1 (ROCm components only. Installing its
 driver over Adrenalin will break the thing this project relies on), an MSVC STL
 from Visual Studio 17.8, and a zstd compressor. [docs/building.md](docs/building.md)
 has the exact versions and the reasons.
@@ -206,7 +206,7 @@ installer needs neither: it uses the sources that Blender already ships.
 Project code and patches: Apache-2.0. The patches and the compiled kernel are
 derived from Cycles (Blender Foundation, Apache-2.0); Blender itself is
 GPL-2.0-or-later. AMD's driver and HIP runtime are proprietary and are not
-redistributed here — the shim only calls them. This project is not affiliated
+redistributed here. The shim only calls them. This project is not affiliated
 with the Blender Foundation or AMD.
 
 If you try it on another gfx803 card, an issue with the GPU model, driver

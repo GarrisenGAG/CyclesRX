@@ -49,7 +49,7 @@ limitation.
 | Z6 baking / light linking | never checked | **yes** (tests; bugs found become fixes) | scenes plus a comparison against CPU | none |
 | Z6 HIP-RT | Polaris has no RT cores | **physically impossible** | document it as a limitation | none |
 | Z6 multi-GPU | no second card | **cannot check** | status "not tested" | needs a tester with 2 cards |
-| Z6 interop | not implemented | **yes, but expensive** (2–4 weeks) | measure the copy latency, leave it as is | the decision is deliberately deferred, not "impossible" |
+| Z6 interop | not implemented | **yes, but expensive** (2-4 weeks) | measure the copy latency, leave it as is | the decision is deliberately deferred, not "impossible" |
 | Z7 Blender version | Cycles loads the fatbin by name, with no version check | **yes** | metadata plus installer refusal; the full fix is building the kernel at install time with a bundled toolchain | without a toolchain on the user's machine, a version table |
 | Z8 odds and ends | none | **yes** | drop the emulation from the package, windows for Esc, docs sync | none |
 
@@ -86,7 +86,7 @@ registers and the child array. What the `%TEMP%\cyclesrx-hip.log` log shows:
   object's **child array** (`r14` is the array base, `r14+0x0` the first child);
 * in that array **`slot[0]`** is always corrupted: `0x<hi32>00000000` (for example
   `0x14600000000`), while `slot[1]` is a valid child of the same object (vtable
-  `amdhip64+0x87D0F0`, refcount 2–3) and `slot[2] = 0`. So the pointer has **lost its
+  `amdhip64+0x87D0F0`, refcount 2-3) and `slot[2] = 0`. So the pointer has **lost its
   low half**, and the object cannot be rebuilt from the address;
 * the corruption looks the same on different threads and always lands in slot 0, so
   it is not a race but a 32-bit zero written into the low half of a 64-bit field.
@@ -134,7 +134,7 @@ object cannot be rebuilt from the address: its offset inside the heap is gone.
 Path B was tried and rejected. It is implemented in the shim
 (`CYCLESRX_HIP_LEAK_FIX=1`, off by default): on a skip it takes the valid neighbour
 `slot[1]`, reads its vtable, and searches the heap arena for an object with the same
-vtable and `refcount == 1`. A run found 121–123 candidates, nothing unambiguous.
+vtable and `refcount == 1`. A run found 121-123 candidates, nothing unambiguous.
 Narrowing it to "the candidate references the container or the array" did not help:
 the neighbour itself has no such reference, and objects of this class do not point at
 their parent. There is nothing to free, the memory never comes back, and the
@@ -155,16 +155,16 @@ rc=139. That is exactly why `test_stability.sh` grew the `exit_bad` counter: the
 
 | ID | Task | Priority | Estimate | Depends on |
 |---|---|---|---|---|
-| Z1 | Standalone: rebuild against the HIP6 client, with the same shim next to it | P0 | 1–2 h | none |
-| Z2 | `release()` hook: signature search + explicit status + warning | P0 | 6–8 h | none |
+| Z1 | Standalone: rebuild against the HIP6 client, with the same shim next to it | P0 | 1-2 h | none |
+| Z2 | `release()` hook: signature search + explicit status + warning | P0 | 6-8 h | none |
 | Z5 | Release statistics: 300 processes + GUI soak | P0 | 2 h of code + 1.5 h run + overnight soak | Z1, Z2 |
 | Z4 | Leak from a skipped `release()`: counter + measurement | P1 | 2 h + 12 h run | Z2 |
-| Z7 | Pinning the kernel to the Blender version (metadata + check + `-Rebuild`) | P1 | 6–8 h | none |
-| Z6 | Coverage: baking, light linking; everything else goes into limitations | P1 | 5–7 h | Z2 |
-| Z8 | Odds and ends: drop `EMU_PREFIX` from the package, splash in `viewport_check.py`, docs, cleanup | P1 | 6–8 h | Z2 |
+| Z7 | Pinning the kernel to the Blender version (metadata + check + `-Rebuild`) | P1 | 6-8 h | none |
+| Z6 | Coverage: baking, light linking; everything else goes into limitations | P1 | 5-7 h | Z2 |
+| Z8 | Odds and ends: drop `EMU_PREFIX` from the package, splash in `viewport_check.py`, docs, cleanup | P1 | 6-8 h | Z2 |
 | Z3 | Hangs/TDR: diagnostic kit and procedure | P2 | 3 h + waiting for a repro | none |
 
-Total ≈ 32–42 h of clean work plus two overnight runs. On the calendar, 5–6 working
+Total ≈ 32-42 h of clean work plus two overnight runs. On the calendar, 5-6 working
 days if the long runs go in parallel with development.
 
 ---
@@ -185,14 +185,14 @@ client, exactly the way Cycles is built inside Blender, and that is enough.
    forwarders, and the recursion never ends.
 2. **Client ABI.** The shim is written for the HIP6 client: it **always** converts
    `hipMemoryType` from HIP6 to HIP5 and unpacks `HIP_MEMCPY2D/3D`
-   (`shim.c:1063–1100`, `1163,1183,1200,1233,1249`, `hipPointerGetAttributes:1217`).
+   (`shim.c:1063-1100`, `1163,1183,1200,1233,1249`, `hipPointerGetAttributes:1217`).
    A HIP5 client sends HIP5 structs, so `Device=1` gets read as HIP6 `Host=1` and
    turned into `Host=0`, and texture copies land in the wrong place.
 3. **Junk next door.** `build/hip/bin/` held `amdhip64_6.dll` at 19 435 536 bytes, a
    byte-for-byte copy of the system driver rather than the shim. Exactly the trap
    that `tools/cyclesrx/README.md:70` warns about.
 
-A second shim mode costs 5–7 h. Fixing the cause is cheaper.
+A second shim mode costs 5-7 h. Fixing the cause is cheaper.
 
 ### 2.2. The fix: build standalone as a HIP6 client
 
@@ -264,7 +264,7 @@ today and the check passes; after adding one, check again.
 
 ### 2.5. Estimate
 
-1–2 h: editing `build-hip.bat` and copying the shim takes 10 min, the textured scene
+1-2 h: editing `build-hip.bat` and copying the shim takes 10 min, the textured scene
 30 min, the series 30 min. Risks: image textures (ABI) and cold JIT. Items 2.4.1 and
 2.4.3 close both.
 
@@ -274,7 +274,7 @@ today and the check passes; after adding one, check again.
 
 ### 3.1. The problem
 
-Today (`shim.c:157–199`) the address is hardcoded as `base + 0x3A8D60` and 5 bytes of
+Today (`shim.c:157-199`) the address is hardcoded as `base + 0x3A8D60` and 5 bytes of
 the prologue are checked. On a different driver the hook silently fails to install
 (`rx_log(0, "signature mismatch")`) and the user is back to ~50 % crashes, while the
 installer calls the installation a success if the trial render got through on the 3rd
@@ -289,7 +289,7 @@ attempt.
    ```json
    { "10.0.3584.0": { "offset": "0x3A8D60",
                       "prologue": "48895C2408574883EC20",
-                      "fingerprint": "<32–48 bytes of body with wildcards>" } }
+                      "fingerprint": "<32-48 bytes of body with wildcards>" } }
    ```
    Fast path: the file version matched, so take the offset, but verify the prologue
    and the fingerprint anyway.
@@ -344,7 +344,7 @@ workaround is ~12/24). A separate run at log level 2 confirmed that the emulatio
 really executed ("emulation on CPU" ×3, no emulation failures), so the trigger is
 wider than `kernel_gpu_prefix_sum` and swapping a single kernel to CPU buys nothing.
 
-Conclusion: **the hook is the only workaround that works**, and its reliability (a–c)
+Conclusion: **the hook is the only workaround that works**, and its reliability (a-c)
 is the most critical item in the whole release. The leak (Z4) is unavoidable in that
 setup and has to be measured, not eliminated.
 
@@ -369,7 +369,7 @@ the hook goes away together with the leak and the driver pinning.
 
 ### 3.4. Estimate and risks
 
-6–8 h. Risk: the fingerprint may be non-unique on another build, in which case
+6-8 h. Risk: the fingerprint may be non-unique on another build, in which case
 refusal and a warning (normal behaviour, not a bug). Second risk: `release()` in a new
 build may begin with an instruction longer than 5 bytes and break the trampoline,
 which is why the expected prologue is hardcoded into the fingerprint and the hook does
@@ -384,12 +384,12 @@ fix it, we arm ourselves**: a kit and a procedure, so the next report arrives wi
 data.
 
 **First real trace (9 December).** `C:\Windows\LiveKernelReports` holds 20 watchdog
-dumps from 4–8 December, including `AMD_WATCHDOG-20261204-1706.dmp` and a 7.98 GB dump
-`WATCHDOG-20261204-1708.dmp`; the fresh ones are 6 December 22:51–23:20 and 8 December
-20:22–20:24. The System log at that time has **no** 4101/141 entries, so driver
+dumps from 4-8 December, including `AMD_WATCHDOG-20261204-1706.dmp` and a 7.98 GB dump
+`WATCHDOG-20261204-1708.dmp`; the fresh ones are 6 December 22:51-23:20 and 8 December
+20:22-20:24. The System log at that time has **no** 4101/141 entries, so driver
 recoveries did happen, just as LiveKernelEvent rather than a TDR event.
 
-**Live reproduction (9 December, 20:00–20:12).** Starting Blender **in the GUI** on
+**Live reproduction (9 December, 20:00-20:12).** Starting Blender **in the GUI** on
 this machine puts `Implementation unexpectedly missing WGL_ARB_extensions_string.
 Probably a libepoxy bug` / `Warning! Using result of ChoosePixelFormat` in the
 console; a few seconds later three watchdog dumps appear
@@ -457,7 +457,7 @@ log.
 
 **b) Measurement.** `tools/cyclesrx/soak_leak.ps1`:
 - starts Blender with a long render (4K at 512 spp, say, or a loop of 20 renders
-  driven by a Python timer) for 2–12 h;
+  driven by a Python timer) for 2-12 h;
 - samples `PrivateMemorySize64`, `WorkingSet64`, `Handles` every 60 s;
 - after exit takes N from the status and computes MB/h and bytes per skip.
 
@@ -470,7 +470,7 @@ buffer alive until the stream finishes.
 
 Estimate: 2 h of code plus an overnight run.
 
-**Measurement result (9–10 December).** 8-hour soak without a GUI
+**Measurement result (9-10 December).** 8-hour soak without a GUI
 (`soak_headless.py`): 96/96 renders, 0 crashes, **private 2323 → 2702 MB, +378 MB,
 steady growth of +44…45 MB/h**, `release()` skipped **3072** times (≈32 per render).
 
@@ -529,12 +529,12 @@ Criterion: only the linked object is lit, and any difference against CPU is nois
 - Viewport interop (GL/Vulkan): not implemented, the viewport goes through a copy.
   Before release, measure what it costs: the latency of a 1080p viewport update in
   Rendered. If it comes in at ≤ ~200 ms, leave it as is and document it; move interop
-  into a separate spike (2–4 weeks) and keep it out of 1.0.
+  into a separate spike (2-4 weeks) and keep it out of 1.0.
 
 **d) The matrix.** Update the table in `docs/08 §9` and `docs/11`: add
 baking/light linking rows and "not tested" statuses for multi-GPU.
 
-Estimate: 5–7 h.
+Estimate: 5-7 h.
 
 ---
 
@@ -582,7 +582,7 @@ predictable outcome.
 updated Blender, so run the installer again". Plus `selftest.py` checks that the
 kernel exists and the metadata matches, not merely that a render happened.
 
-Estimate: 6–8 h.
+Estimate: 6-8 h.
 
 ---
 
@@ -612,7 +612,7 @@ confirmation.
 **c) Documents.**
 - `IMPLEMENTED.md`: rewrite the stability status (hook) and standalone (shim), add a
   document map and the current statistics; right now it is "as of 1 December".
-- `package.py` (the README in the package, lines 79–86): remove "crashes ~50 %" as
+- `package.py` (the README in the package, lines 79-86): remove "crashes ~50 %" as
   the current state; keep `Render-Retry.cmd` as an emergency route rather than the
   main one.
 - `docs/08 §3.1, §4.3, §9` and `docs/11 §13.8`: note that the workaround was found
@@ -624,7 +624,7 @@ confirmation.
 **d) Cleanup.** `build/hip/bin/amdhip64_6.dll` (the driver copy) gets deleted; add a
 check to `package.py` that no stray `amdhip64_*.dll` ends up in the package.
 
-Estimate: 7–9 h.
+Estimate: 7-9 h.
 
 ---
 
@@ -632,7 +632,7 @@ Estimate: 7–9 h.
 
 | Day | What | In parallel |
 |---|---|---|
-| 1 | Z1: rebuild on HIP6 + shim (1–2 h); Z2: scanner, status | none |
+| 1 | Z1: rebuild on HIP6 + shim (1-2 h); Z2: scanner, status | none |
 | 2 | Z2: installer, `hook_probe.py` | none |
 | 3 | Z5: 300 processes; Z7: kernel metadata | 300 runs (~40 min) |
 | 4 | Z7: check in the installer; Z8a: drop `EMU_PREFIX` from the package | overnight: GUI soak + leak measurement |
@@ -667,7 +667,7 @@ commits.
       §4).
 - [x] R3: standalone **100/100**, all on the first attempt (no retries needed).
 - [x] R4: the leak is **measured**: +44 MB/h, 3072 skips in 8 h (≈123 KB per skip);
-      the CPU control gives 0 MB/h. The threshold was revised: for a 1–2-hour render
+      the CPU control gives 0 MB/h. The threshold was revised: for a 1-2-hour render
       this is +100 MB, and that is documented; full removal is spike C.
 - [x] R5: `hook.status` is written; the installer warns; when the hook refuses, the
       message is honest and promises no "degradation"; the E2E install produced
@@ -677,9 +677,9 @@ commits.
       in as instructions (no toolchain on the user's machine).
 - [x] R7: baking, diff 0.0000; light linking, mean 0.0027, cube lit, sphere dark;
       shadows, diff 0.0000; procedural textures (7 nodes), mean 3e-6; volumes at
-      128–512 spp, GPU 2.0–3.0× faster than CPU.
+      128-512 spp, GPU 2.0-3.0× faster than CPU.
 - [x] R8: the historical sections `docs/08 §3.1/§3.3`, `docs/10`, `docs/11
-      §13.8–13.9`, `IMPLEMENTED.md` and the package README are marked "before the
+      §13.8-13.9`, `IMPLEMENTED.md` and the package README are marked "before the
       hook"/"without the shim"; the current state is 300/300 with no crashes. Final
       proofread on 11 December.
 - [x] Shadows on gfx803: fixed 11 December (`0006` + `0007`); `verify_features.py
@@ -699,7 +699,7 @@ outside this iteration.
 
 ### 13.1. Viewport interop
 
-The "a day to check" estimate was right, the "2–4 weeks to finish" one was not: there
+The "a day to check" estimate was right, the "2-4 weeks to finish" one was not: there
 is no need to write our own PBO path, the code already exists in Cycles. The check
 (`tools/cyclesrx/interop_probe.py`: a hidden window, a WGL context on the same GL
 driver Blender uses) produced these numbers:
@@ -713,7 +713,7 @@ driver Blender uses) produced these numbers:
 | data GL → GPU | `glBufferSubData(1,2,3,4)` visible through `hipMemcpy` D2H |
 | stability | 300/300 cycles, 0 errors |
 | `RegisterImage` + `SubResourceGetMappedArray` | ok, the texture path is alive too |
-| 1920×1080 RGBA frame (7.9 MB) | D2H+H2D copy 4.3–4.8 ms, map+ptr+unmap 0.03 ms |
+| 1920×1080 RGBA frame (7.9 MB) | D2H+H2D copy 4.3-4.8 ms, map+ptr+unmap 0.03 ms |
 
 The viewport still copies the frame, because upstream closed that path with a single
 line. In `HIPDevice::should_use_graphics_interop` for OPENGL there is a `return false`
@@ -760,7 +760,7 @@ resource that `GPU_pixel_buffer_get_native_handle` hands over.
 
 Bottom line: the gate is removed and checked, the interop cost is measured, but the
 viewport only gets it after a fix on Blender's side, namely a valid GL buffer plus the
-OpenGL backend. The "2–4 weeks" estimate stands, except now it is about one specific
+OpenGL backend. The "2-4 weeks" estimate stands, except now it is about one specific
 spot.
 
 ### 13.2. CI: building the kernel for new Blender versions

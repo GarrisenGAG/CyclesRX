@@ -5,7 +5,7 @@
 > the driver crashes (section 6) in a way that works **on this exact hardware**,
 > without reinstalling the OS and without a second GPU.
 
-**How to read this:** §1–2 cover what the system is and what already works; §5–6 are the core of the problem
+**How to read this:** §1-2 cover what the system is and what already works; §5-6 are the core of the problem
 (launch sequence, disassembler, write addresses); §7 lists every experiment carried out
 with numbers and what each one ruled out; §8 covers the other gotchas (toolchain, Blender,
 installer); §9 is what still needs checking; §10 is the constraints; §11 is the questions
@@ -99,7 +99,7 @@ card" is not available as an experiment. Reinstalling the OS is not acceptable.
 Blender is **not rebuilt** and `blender.exe` is **not patched**. Two files are added:
 
 ```
-<Blender>\amdhip64_6.dll                                              (48–52 KB, the shim)
+<Blender>\amdhip64_6.dll                                              (48-52 KB, the shim)
 <Blender>\5.3\scripts\addons_core\cycles\lib\kernel_gfx803.fatbin.zst (1.53 MB, the kernel)
 <Blender>\.cyclesrx\manifest.json                                     (what was added, backups)
 ```
@@ -113,7 +113,7 @@ Verified:
 | viewport | `Rendered` renders on the GPU (**1288 kernel launches** in an 18-second GUI session) |
 | compositor, OIDN denoise (CPU), passes, motion blur, hair, point cloud, volume, subdivision, shadow catcher, light tree, image textures | all ✅ in one scene |
 | accuracy vs CPU | 320×200×32 spp: **max 0.0196 (≈5/255), mean 1.8·10⁻⁵, 0.02 % of pixels above threshold** |
-| speed | same scene: GPU **4.64 s**, CPU 7.97 s (1.7×); 64×64×4 spp: GPU 1.95 s (spread 1.95–48 s because of the driver), CPU 4.90 s |
+| speed | same scene: GPU **4.64 s**, CPU 7.97 s (1.7×); 64×64×4 spp: GPU 1.95 s (spread 1.95-48 s because of the driver), CPU 4.90 s |
 | installer | finds Blender (Steam VDF/registry/typical paths), installs, verifies with a render, `-Revert` rolls back completely (after rollback the CPU render gives the same mean/peak, 19 foreign `kernel_gfx*.fatbin.zst` files intact) |
 
 Kernel: built from `.../5.3/scripts/addons_core/cycles/source` (Blender ships the
@@ -351,8 +351,8 @@ of random garbage.
 
 - The ~40 crashes so far **left not one** live kernel dump.
 - `C:\Windows\LiveKernelReports\` contains `AMD_WATCHDOG` (1 MB) and `WATCHDOG`
-  (0.43–1.07 MB) plus one full 7.6 GB dump, and all of them are from **4 December**
-  17:06–19:49 (the era of the heavy volume experiments), not from 6 December.
+  (0.43-1.07 MB) plus one full 7.6 GB dump, and all of them are from **4 December**
+  17:06-19:49 (the era of the heavy volume experiments), not from 6 December.
 - The System event log has **no** 4101/4102/141 events (display reset/stop) at all.
 - The Vulkan/OpenCL stack on this machine works (the OpenCL kernel ran stably,
   1048.7 GFLOP/s fp32), so the GPU and the driver's ordinary paths are alive.
@@ -393,7 +393,7 @@ selftest.py` process (320×200, 16 spp, denoise, compositor); success = `CYCLESR
 | runtime warm-up of malloc/memset/sync in `hipInit` (`_WARMUP=1`) | 8 | 5 | 62 % | noise |
 | single-threaded Blender render (`-t 1`) | 8 | 3 | 38 % | worse, noise |
 | kernel as raw ELF instead of clang bundle | 8 | 4 | 50 % | no effect |
-| `hipExtModuleLaunchKernel` (`_LAUNCH_API=ext`) | 24 | 15 | 62 % | **closed**: +6 pp at SE ≈ 12; frame is slower (5–7 s vs 3–4) |
+| `hipExtModuleLaunchKernel` (`_LAUNCH_API=ext`) | 24 | 15 | 62 % | **closed**: +6 pp at SE ≈ 12; frame is slower (5-7 s vs 3-4) |
 | `hipHccModuleLaunchKernel` (`_LAUNCH_API=hcc`) | 8 | 3 | 38 % | worse, noise |
 | function metadata warm-up `hipFuncGetAttribute`+occupancy (`_WARM_KERNELS=1`) | 12 | 5 | 42 % | **closed** |
 | `prefix_sum` warm-up at load (`_WARM_PREFIX=1`, `n=0`) | 12 | 3 | 25 % | **closed**: the crash moved to load time (see §5.1), the trigger is the launch itself |
@@ -420,7 +420,7 @@ resolution, a kernel built with `-O1` / a different code object version, VRAM
 stress, TdrDelay, a "clean boot" of the OS, a second card (there is none).
 
 Statistics: at 56 % and n = 8 the confidence interval is ±35 pp. Telling 56 %
-from 75 % needs ≥ 24–30 runs per arm; catching 56 % against 40 % needs on the
+from 75 % needs ≥ 24-30 runs per arm; catching 56 % against 40 % needs on the
 order of 130. The single 6/8 series that looked like a find dissolved into
 62 % against 56 % at n = 24.
 
@@ -439,7 +439,7 @@ order of 130. The single 6/8 series that looked like a find dissolved into
 - `GPU_KERNEL_BLOCK_NUM_THREADS`/`MAX_REGISTERS` cannot be changed (1024/64 work,
   256/128 → `Launch failed`).
 - **The kernel JIT hash covers the whole `src`** (in `CYCLES_KERNEL_PATH`): editing any
-  host file triggers a 3.5–10 min kernel rebuild (in the standalone build).
+  host file triggers a 3.5-10 min kernel rebuild (in the standalone build).
 
 ### 8.2 Blender integration
 - hipew6 requires `hipGetDevicePropertiesR0600` (absent in HIP 5.7) and loads
@@ -475,7 +475,7 @@ order of 130. The single 6/8 series that looked like a find dissolved into
 - There used to be crashes on `sky_texture` plus a complex shader; they were fixed by patching
   `shade_volume.h` (unconditional albedo).
 - The driver race workaround there too: `render-retry.bat` (process retries),
-  "crashes are always early, 5–10 attempts get a result".
+  "crashes are always early, 5-10 attempts get a result".
 
 ---
 
@@ -501,7 +501,7 @@ Test **without installing a driver**: the shim can load a given DLL:
 `set CYCLESRX_HIP_RUNTIME=C:\path\amdhip64.dll`. An `amdhip64.dll` from a recent
 Adrenalin or HIP SDK 6.x/7.x for Windows is needed. Check: (1) `hipGetDeviceCount`,
 (2) whether our gfx803 ELF loads (`hipModuleLoadData`), (3) the crash rate over a
-series of 16–24 runs. If the new runtime refuses to load gfx803, that is an answer
+series of 16-24 runs. If the new runtime refuses to load gfx803, that is an answer
 too (a dead end on this branch).
 
 ### H6 is **closed**. The trigger is the launch of `kernel_gpu_prefix_sum` itself
@@ -545,7 +545,7 @@ Build the kernel with `-O1` (Blender itself recommends `-O1` for Vega) and/or wi
 `--mcode-object-version`, run 16 processes per variant.
 
 ### H8. Hardware (VRAM/power)
-VRAM stress through HIP: allocate 6 GB, write/read with verification, 30–60 min.
+VRAM stress through HIP: allocate 6 GB, write/read with verification, 30-60 min.
 Plus, if access to a second gfx803 card appears.
 
 ### H9. TDR
@@ -609,8 +609,8 @@ statement: the crash reproduces **without Blender and without rendering**, in 1.
 
 `tools/cyclesrx/repro/repro_prefix.c` (+ `repro_run.py`, `build_repro.bat`):
 `hipInit → hipModuleLoadData(our gfx803 code object) → hipModuleGetFunction →
-hipMalloc ×2 → one hipModuleLaunchKernel → exit`. A series of 8–12 processes
-takes 15–20 seconds, so the frequency resolution is 10–30 times better than with full
+hipMalloc ×2 → one hipModuleLaunchKernel → exit`. A series of 8-12 processes
+takes 15-20 seconds, so the frequency resolution is 10-30 times better than with full
 renders.
 
 | Stage (`--stage=`) | What it does | Result (n=12) |
@@ -665,7 +665,7 @@ calls `release()` on an entry that should not be there.
 | Attempt | Result |
 |---|---|
 | `extra` (packed kernarg) 20 / 24 / 32 / 280 bytes | **hipErrorInvalidValue in every case**: this driver does not accept `extra` at all (the first "12/12" reading was a false positive: the process did not crash, but the launch did not happen either; `--strict` was added to the reproducer) |
-| pause 50 / 200 / 1000 ms before the launch | 0–1/12: not a race with time |
+| pause 50 / 200 / 1000 ms before the launch | 0-1/12: not a race with time |
 | obtain all 78 functions first | 0/12 |
 | `HIP_LAUNCH_BLOCKING=1` | 0/12 |
 | `HIP_ENABLE_DEFERRED_LOADING=0` | 1/12 |
@@ -819,7 +819,7 @@ is disabled and we are back to the previous 50 %).
    `amdhip64+0x3A8D72` inside `release()` for a kernel whose metadata carries
    COV5 hidden arguments; without hidden arguments it does not crash".
 3. **Practice for now** is `Render-Retry.cmd`: retrying the process produces the render
-   (verified, 1–4 attempts); interactive use needs a Blender restart after a crash.
+   (verified, 1-4 attempts); interactive use needs a Blender restart after a crash.
 4. ~~Going through env flags, `extra`, warm-ups, stream/sync~~ is closed, no effect.
 
 ---

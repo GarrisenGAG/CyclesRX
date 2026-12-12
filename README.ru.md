@@ -1,8 +1,8 @@
-# CyclesRX — современный Cycles на старых Radeon RX (gfx803 / Polaris)
+# CyclesRX: Cycles 5.3 на старых Radeon RX (gfx803 / Polaris)
 
-Проект: вернуть GPU-рендер Cycles (Blender 5.3) на видеокарты AMD Polaris —
+Проект: вернуть GPU-рендер Cycles (Blender 5.3) на видеокарты AMD Polaris:
 RX 470 / 480 / 570 / 580 / 590 (архитектура **gfx803**), которые AMD выпилила из
-ROCm ещё в версии 4.5, а из LLVM — в 18-й.
+ROCm ещё в версии 4.5, а из LLVM в 18-й.
 
 **Статус: работает.** Тулчейн gfx803 собран, Cycles 5.3 рендерит через HIP-бекенд,
 результат совпадает с CPU (≤1/255 в единичных пикселях).
@@ -11,17 +11,17 @@ ROCm ещё в версии 4.5, а из LLVM — в 18-й.
 запусков процесса) **обойдено**: шим подменяет в памяти драйвера его же
 `release()` и пропускает освобождение заведомо мусорного указателя. Проверено:
 серия 12/12 без падений, паритет с CPU не изменился (те же `max=0.0196`,
-0.02 % пикселей). Подробности и границы применимости — `docs/11-full-dossier.md`
+0.02 % пикселей). Подробности и границы применимости в `docs/11-full-dossier.md`
 §12.8. Прежний страховочный вариант `work/render-retry.bat` (повторы в отдельных
 процессах) остаётся рабочим и ничего не ломает.
 
-**Cycles в обычном Blender 5.3 — тоже работает.** Есть два пути:
+**Cycles в обычном Blender 5.3 тоже работает.** Есть два пути:
 `CyclesRX-Setup-1.0.0.exe` из [релизов](https://github.com/GarrisenGAG/CyclesRX/releases)
 (один файл, внутри уже лежат шим и ядро; сам находит Blender, ставит, удаляет,
 по галочке снимает гейт вьюпортного interop с копией `blender.exe.cyclesrx-orig`)
 и переносной `dist\CyclesRX\Install-CyclesRX.cmd` из архива, который печатает план,
 делает пробный рендер и умеет `-Revert`. `blender.exe` не меняется, если не
-трогать галочку `Patch interop`. Подробности —
+трогать галочку `Patch interop`. Подробности в
 [docs/09-blender-integration.md](docs/09-blender-integration.md).
 
 ## Быстрый старт: Blender
@@ -44,7 +44,7 @@ dist\CyclesRX\Install-CyclesRX.cmd -Revert
 ```
 
 После установки: `Preferences → System → Cycles Render Devices → HIP`, устройство
-`AMD Radeon RX 580 …` появляется в списке; в Render Properties — `Device = GPU Compute`.
+`AMD Radeon RX 580 …` появляется в списке; в Render Properties выставить `Device = GPU Compute`.
 Фоновые рендеры лучше запускать через `Render-Retry.cmd` (обход падений драйвера).
 
 ## Рабочая среда (что уже готово)
@@ -72,11 +72,11 @@ dist\CyclesRX\Install-CyclesRX.cmd -Revert
 | **Загрузка и исполнение gfx803 код-объекта через HIP** | **да** (`hipModuleLoadData` → `42.0`) |
 
 То есть проблема не в железе и не в драйвере, а в тулчейне и в двух строчках гейта
-в самом Cycles. Подробности — `docs/04-strategy.md`.
+в самом Cycles. Подробности в `docs/04-strategy.md`.
 
 ## Производительность (GPU vs CPU)
 
-CPU-эталон — Xeon E5-2650 v2 (8C/8T), полное время процесса:
+CPU-эталон: Xeon E5-2650 v2 (8C/8T), полное время процесса:
 
 | Сцена | GPU | CPU | Ускорение |
 |---|---|---|---|
@@ -85,13 +85,13 @@ CPU-эталон — Xeon E5-2650 v2 (8C/8T), полное время проце
 | cube+sky hosek, 800×500, 256 spp | 5.9 с | 8.6 с | 1.5× |
 | cube volume, 800×500, 64 spp | 8.7 с | 11.0 с | 1.3× |
 
-Чистый рендер (без ~4.5 с запуска GPU-процесса) на monkey 256 spp — **≈8×** быстрее
+Чистый рендер (без ~4.5 с запуска GPU-процесса) на monkey 256 spp идёт **≈8×** быстрее
 CPU; на мелких кадрах фиксированная стоимость запуска съедает выигрыш. Время GPU
-включает ретраи из-за падений драйвера. Подробности — `docs/11-full-dossier.md`.
+включает ретраи из-за падений драйвера. Подробности в `docs/11-full-dossier.md`.
 
 ## Что в репозитории
 
-- `docs/08-gpu-parity-gfx803.md` — что реализовано и что осталось для полного
+- `docs/08-gpu-parity-gfx803.md`: что реализовано и что осталось для полного
   переноса GPU-функций Cycles на старые RX (gfx803).
 
 ```
@@ -110,10 +110,10 @@ CyclesRx/
 ## Быстрый старт
 
 ```bash
-# 1. Сборка HIP-версии Cycles (≈15–20 мин)
+# 1. Сборка HIP-версии Cycles (около 15-20 мин)
 work/build-hip.bat
 
-# 2. Рендер на GPU (с повторами — драйвер gfx803 падает ~в половине запусков)
+# 2. Рендер на GPU (с повторами: драйвер gfx803 падает ~в половине запусков)
 work/render-retry.bat work/cycles/examples/scene_cube_sky_hosek_wilkie.xml 32 800 500 build/tmp/sky.png
 
 # 3. Рендер на CPU (эталон корректности)
@@ -139,16 +139,16 @@ tools/exp-gfx803/host_hip_module.exe tools/exp-gfx803/hello.hsaco
 
 | Артефакт | Версия | Проверка |
 |---|---|---|
-| Blender source | 5.3.0 (`download.blender.org/source/`) | MD5 `981f210e8d38a89df03a9def9cbc8ddf` — совпал |
+| Blender source | 5.3.0 (`download.blender.org/source/`) | MD5 `981f210e8d38a89df03a9def9cbc8ddf`, совпал |
 | Cycles standalone | `v5.3.0` (тег `blender/cycles`) | commit `b3f6262640f1a2f2d10b55b6ffccbf310ce0f981` |
-| Blender (референс) | 2.93.18 | MD5 `909715f19191be91cebf20b2462a8d6d` — совпал |
+| Blender (референс) | 2.93.18 | MD5 `909715f19191be91cebf20b2462a8d6d`, совпал |
 
 ## Лицензии
 
-- Cycles и код Blender — **Apache-2.0 / GPL-2.0+** (Cycles — Apache-2.0, приложение
-  Blender — GPL). Форк Cycles допустим, распространять модифицированный Blender нужно
+- Cycles и код Blender: **Apache-2.0 / GPL-2.0+** (Cycles под Apache-2.0, приложение
+  Blender под GPL). Форк Cycles допустим, распространять модифицированный Blender нужно
   с исходниками под GPL.
-- Драйвер AMD, HIP-рантайм, OpenCL-стек — проприетарные, мы их не модифицируем и не
+- Драйвер AMD, HIP-рантайм и OpenCL-стек проприетарные, мы их не модифицируем и не
   распространяем, только используем через публичные API.
 - Проект не связан с Blender Foundation и AMD.
 

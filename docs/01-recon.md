@@ -53,7 +53,7 @@ cl_amd_media_ops, cl_amd_vec3, cl_amd_printf, cl_amd_device_attribute_query : ye
    So 32 Polaris CU give ~1 TFLOP/s fp32 on a plain FMA loop, the order of magnitude
    expected for an RX 580 (peak ~6.2 TFLOP/s; we measured a deliberately unoptimized kernel).
 2. `cl_khr_subgroups` and `cl_khr_fp16` are present, and these are exactly the extensions the
-   Cycles OpenCL backend lacked in 2012–2016. So the entry bar for the OpenCL path is lower than back then.
+   Cycles OpenCL backend lacked in 2012-2016. So the entry bar for the OpenCL path is lower than back then.
 3. **No SPIR-V.** So kernels have to be compiled from OpenCL C by the driver
    compiler (slow, seconds to minutes for a big kernel), cached as binaries and
    shipped in the package.

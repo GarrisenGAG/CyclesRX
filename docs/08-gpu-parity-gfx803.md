@@ -121,7 +121,7 @@ regardless of the scene; it reproduces outside Cycles as well (in a standalone
 - Rate (before the hook): ~50 % per process (4/8 on volume 160×100, 3/6 on volume
   800×500; the 9/9 matrix passes thanks to retries).
 - The crashes are always early, so lost work is minimal; restarting the process gives
-  a near-certain result within 5–10 attempts.
+  a near-certain result within 5-10 attempts.
 - Tried and did not help: inline flags, limiting the number of paths,
   asynchronous/synchronous copies, pinned staging, `hipStreamDefault/NonBlocking`,
   a delayed init, 256 threads/128 registers (the last one does not launch at all:
@@ -152,7 +152,7 @@ Measured December 11 (Blender 5.3.1, precompiled kernel, cube with Principled Vo
 
 The images at 512 spp match (max 1/255 on 0.1 % of pixels, mean 3.9e-6). The only
 loss is at low sample counts, where the fixed GPU process startup (~1 s of module
-loading) dominates. The criterion "GPU faster than CPU on volumes at 128–512 spp" is
+loading) dominates. The criterion "GPU faster than CPU on volumes at 128-512 spp" is
 met; tuning the volume kernel (registers, NanoVDB layout) is still desirable but does
 not block parity. The earlier 1.3× figure came from the standalone build at 64 spp and
 included startup overhead.
@@ -170,7 +170,7 @@ is closed.
 | Feature | On newer GPUs | On gfx803 | What remains |
 |---|---|---|---|
 | Hardware ray tracing (HIP-RT) | RDNA3+, CDNA | ❌ no RT cores | Out of reach on gfx803; only a software BVH is possible (already there) |
-| GPU denoising OIDN (HIP/SYCL) | yes | ❌ no | Proven on 11.12: `OpenImageDenoise_device_hip.dll` ships support only for gfx902/909/90c, gfx1030–1036, gfx1100–1103, gfx1150–1152, gfx1200/1201; gfx803 is not on the list, and the library carries the string "unsupported HIP device architecture". `scene.cycles.denoising_use_gpu=True` silently falls back to CPU OIDN |
+| GPU denoising OIDN (HIP/SYCL) | yes | ❌ no | Proven on 11.12: `OpenImageDenoise_device_hip.dll` ships support only for gfx902/909/90c, gfx1030-1036, gfx1100-1103, gfx1150-1152, gfx1200/1201; gfx803 is not on the list, and the library carries the string "unsupported HIP device architecture". `scene.cycles.denoising_use_gpu=True` silently falls back to CPU OIDN |
 | GPU denoising OptiX/Metal | yes | ❌ | Not applicable (different vendor) |
 | Viewport interop (GL/Vulkan) | yes | ❌ | Implement `graphics_interop` for HIP-GL and build Blender |
 | Multi-GPU | yes | ❓ | Test 2+ cards, tile distribution |
@@ -257,8 +257,8 @@ textures, AOV, motion blur, hair, subdivision, baking, light tree.
 - [x] 100/100 runs without crashes: **300/300** (`bench/stability_300.json`, December 9).
 - [x] All §4.2 scenes pass and match the CPU: **16/16** (`verify_features.py`),
       tolerance of a few pixels at 1/255.
-- [x] Render start time < 1 s: precompiled kernel, ~0.5–1 s.
-- [x] GPU faster than the CPU on volumes at 128–512 spp: 2.0× / 3.0× (§3.3).
+- [x] Render start time < 1 s: precompiled kernel, ~0.5-1 s.
+- [x] GPU faster than the CPU on volumes at 128-512 spp: 2.0× / 3.0× (§3.3).
 - [x] Denoising verified and enabled: CPU OIDN (GPU denoising is impossible on gfx803, §4.1).
 - [x] Blender 5.3 renders in the UI and in the viewport: through the shim, without
       rebuilding Blender (the viewport goes by copying; interop is not implemented).
@@ -293,7 +293,7 @@ cards). Viewport interop and Linux sit outside the 1.0 criteria (see §4.3 and d
 | GPU denoising | ✅ | ❌ (OIDN HIP does not know gfx803, CPU OIDN only) |
 | HIP-RT | ✅ (RDNA3+) | ❌ (no RT cores) |
 | Viewport interop | ✅ | ❌ |
-| Precompiled kernels | ✅ | ❌ (JIT 3.5–6 min) |
+| Precompiled kernels | ✅ | ❌ (JIT 3.5-6 min) |
 | Multi-GPU | ✅ | ❓ |
 | Stability | ✅ | ✅ (`release()` hook; otherwise retries) |
 
@@ -345,7 +345,7 @@ the CPU in the same scene through `tools/cyclesrx/verify_features.py`):
 | Compositor (Glare) in the output | ❓ | ✅ |
 | Cycles viewport | ❌ | ✅ (renders on the GPU; confirmed by kernel launches in a GUI session) |
 | Blender 5.3 with GPU rendering | ❌ | ✅ (F12/`-b`, viewport, compositor) |
-| Precompiled kernels | ❌ | ✅ (no JIT needed, startup ~0.5–1 s) |
+| Precompiled kernels | ❌ | ✅ (no JIT needed, startup ~0.5-1 s) |
 
 Overall GPU vs CPU comparison on the 12-feature scene (320×200, 32 spp, denoising):
 **max 0.0196 (≈5/255), 0.02 % of pixels differ above the threshold**, and those
@@ -383,7 +383,7 @@ matched the CPU bit for bit.
 | shaded sphere | matches the CPU |
 | flat sphere | black |
 | plane size=2 | matches |
-| plane size=5 / 10 | "ripple": 58–99 % of pixels black |
+| plane size=5 / 10 | "ripple": 58-99 % of pixels black |
 | plane size=20 | matches |
 | cube | black |
 
