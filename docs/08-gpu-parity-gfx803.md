@@ -1,434 +1,432 @@
-# Полный перенос GPU-функций Cycles на старые RX (gfx803): состояние и остаток работ
+# Full port of Cycles GPU features to old RX cards (gfx803): state and remaining work
 
-Документ фиксирует, что уже реализовано в проекте CyclesRX и что осталось, чтобы
-старые видеокарты AMD (архитектура **gfx803**, Polaris: RX 470/480/570/580/590,
-а также R9 Fury/Nano — gfx803/gfx900) получили **весь набор функций**, который
-Cycles выполняет на GPU на новых картах (RDNA2/3/4, CDNA), и работали с приемлемой
-скоростью.
+This document records what the CyclesRX project already implements, and what is left
+before old AMD cards (**gfx803** architecture, Polaris: RX 470/480/570/580/590, plus
+R9 Fury/Nano at gfx803/gfx900) get **the whole feature set** that Cycles runs on the
+GPU on newer cards (RDNA2/3/4, CDNA), at acceptable speed.
 
-Целевая сборка: Cycles 5.3 (standalone), HIP-бекенд, Windows 11, драйвер Adrenalin
-31.0.21925.1001 (без ROCm), рантайм HIP SDK 5.7.1, компилятор clang 17, STL VS 17.8.
+Target build: Cycles 5.3 (standalone), HIP backend, Windows 11, Adrenalin driver
+31.0.21925.1001 (no ROCm), HIP SDK 5.7.1 runtime, clang 17 compiler, VS 17.8 STL.
 
 ---
 
-## 1. Что считается «полным переносом»
+## 1. What counts as a "full port"
 
-На новых GPU Cycles умеет:
+On newer GPUs Cycles can do:
 
-1. **Трассировку лучей на GPU** — все интеграторы (path tracing, direct lighting,
+1. **Ray tracing on the GPU**: all integrators (path tracing, direct lighting,
    volume, baking).
-2. **Аппаратное ускорение трассировки** — HIP-RT (RDNA3+), OptiX (NVIDIA), Metal RT.
-3. **GPU-денойз** — OIDN на GPU (HIP/SYCL), OptiX denoiser, Metal.
-4. **Вьюпортный рендер** — interop с OpenGL/Vulkan/Metal для интерактивного окна.
-5. **Прекомпилированные ядра** — мгновенный старт рендера (fatbin'ы в поставке).
-6. **Полный набор фич сцены** — текстуры изображений, AOV/пассы, motion blur,
-   волосы/кривые, point clouds, subdivision, объёмы NanoVDB, light tree,
-   shadow catcher, baking и т.д.
-7. **Мульти-GPU** и распределённый рендер.
+2. **Hardware ray tracing acceleration**: HIP-RT (RDNA3+), OptiX (NVIDIA), Metal RT.
+3. **GPU denoising**: OIDN on the GPU (HIP/SYCL), OptiX denoiser, Metal.
+4. **Viewport rendering**: interop with OpenGL/Vulkan/Metal for the interactive window.
+5. **Precompiled kernels**: instant render start (fatbin files shipped with the build).
+6. **The complete scene feature set**: image textures, AOV/passes, motion blur,
+   hair/curves, point clouds, subdivision, NanoVDB volumes, light tree,
+   shadow catcher, baking, and so on.
+7. **Multi-GPU** and distributed rendering.
 
-«Полный перенос на старые RX» = пункты 1, 4, 5, 6, 7 на gfx803 + максимально
-возможное приближение по 2–3 (аппаратных ограничений не обойти).
+"Full port to old RX" means items 1, 4, 5, 6, 7 on gfx803, plus the closest possible
+approximation on 2 and 3 (hardware limits cannot be worked around).
 
 ---
 
-## 2. Что реализовано и проверено на реальных прогонах
+## 2. What is implemented and verified on real runs
 
-### 2.1. Ядро рендера
+### 2.1. Render core
 
-| Функция | Статус | Доказательство |
+| Feature | Status | Evidence |
 |---|---|---|
-| Path tracing (surface integrator) | ✅ работает | матрица 9/9, `fin_m720.png` |
-| Стекло, преломление, глянец | ✅ | `scene_monkey_flat.xml`, `scene_caustics.xml` |
-| Каустики | ✅ | `scene_caustics.xml` (1-я попытка) |
-| Фон: gradient/checker/noise | ✅ | рендеры `bggrad`, `bgchk` |
+| Path tracing (surface integrator) | ✅ works | matrix 9/9, `fin_m720.png` |
+| Glass, refraction, gloss | ✅ | `scene_monkey_flat.xml`, `scene_caustics.xml` |
+| Caustics | ✅ | `scene_caustics.xml` (1st attempt) |
+| Background: gradient/checker/noise | ✅ | renders `bggrad`, `bgchk` |
 | Sky texture: Hosek-Wilkie, Preetham | ✅ | `scene_cube_sky_*.xml` |
-| Объёмы: cube volume (NanoVDB) | ✅ с ретраями | `scene_cube_volume.xml` |
-| Объёмы: world volume | ✅ | `scene_world_volume.xml` |
-| Displacement / bump | ✅ | `scene_sphere_bump.xml` (пиксель-в-пиксель с CPU) |
-| Адаптивный сэмплинг | ✅ | лог «Adaptive sampling: min samples» |
-| SVM-интерпретатор процедурных текстур | ✅ (частично) | noise/checker/gradient проверены |
-| BVH (построение на CPU, загрузка на GPU) | ✅ | все сцены |
-| Цветокоррекция/фильмы/seed/сэмплы | ✅ | CLI-параметры, PNG-вывод |
-| OCIO view transform (standalone CLI) | ✅ с 12.12 | `CYCLESRX_OCIO_CONFIG`: PNG = `srgb(EXR)`, max 0.0020; без конфига — gamma 1/2.2 |
-| Cryptomatte (объектный мат) | ✅ с 12.12 | `verify_features.py --only-cryptomatte`: GPU=CPU, max 0.0000, overlap 0 % |
-| HIP-GL interop | ✅ на уровне API | `interop_probe.py`: регистрация/map/unmap, 300/300 циклов, 4,8 мс → 0,03 мс; в Blender — за `CYCLESRX_HIP_GL_INTEROP=1` |
-| Мульти-GPU | ⚠️ не проверялось | `hipGetDeviceCount` = 1, второй карты нет |
-| OSL | ⛔ выключен в сборке | `WITH_CYCLES_OSL=OFF` |
-| Денойз OIDN | ⚠️ собран, не проверен | библиотека найдена, CLI-флага нет |
+| Volumes: cube volume (NanoVDB) | ✅ with retries | `scene_cube_volume.xml` |
+| Volumes: world volume | ✅ | `scene_world_volume.xml` |
+| Displacement / bump | ✅ | `scene_sphere_bump.xml` (pixel for pixel with the CPU) |
+| Adaptive sampling | ✅ | log line "Adaptive sampling: min samples" |
+| SVM interpreter for procedural textures | ✅ (partially) | noise/checker/gradient verified |
+| BVH (built on the CPU, uploaded to the GPU) | ✅ | all scenes |
+| Color correction/film/seed/samples | ✅ | CLI options, PNG output |
+| OCIO view transform (standalone CLI) | ✅ since 12.12 | `CYCLESRX_OCIO_CONFIG`: PNG = `srgb(EXR)`, max 0.0020; without the config, gamma 1/2.2 |
+| Cryptomatte (object matte) | ✅ since 12.12 | `verify_features.py --only-cryptomatte`: GPU=CPU, max 0.0000, overlap 0 % |
+| HIP-GL interop | ✅ at API level | `interop_probe.py`: register/map/unmap, 300/300 cycles, 4.8 ms → 0.03 ms; in Blender behind `CYCLESRX_HIP_GL_INTEROP=1` |
+| Multi-GPU | ⚠️ not tested | `hipGetDeviceCount` = 1, there is no second card |
+| OSL | ⛔ disabled in the build | `WITH_CYCLES_OSL=OFF` |
+| OIDN denoising | ⚠️ built, not verified | library found, no CLI flag |
 
-**Матрица приёмки** (`work/test-gpu-matrix.sh`, 160×100, 8 spp, до 8 попыток):
-`pass=9 fail=0` — все 9 тестовых сцен отрендерены на GPU.
+**Acceptance matrix** (`work/test-gpu-matrix.sh`, 160×100, 8 spp, up to 8 attempts):
+`pass=9 fail=0`, all 9 test scenes rendered on the GPU.
 
-**Корректность против CPU** (одинаковые сцены, 160×100, 8 spp):
-- bump, world volume — **0 отличий** на 16 000 пикселей;
-- cube volume — 50 пикселей (0,31 %, максимум 42/255 — шум сэмплирования);
-- caustics — 176 пикселей (1,1 %, максимум 246 — шум каустик).
+**Correctness against the CPU** (same scenes, 160×100, 8 spp):
 
-### 2.2. Инфраструктура
+- bump, world volume: **0 differences** across 16,000 pixels;
+- cube volume: 50 pixels (0.31 %, maximum 42/255, sampling noise);
+- caustics: 176 pixels (1.1 %, maximum 246, caustic noise).
 
-- HIP SDK 5.7.1 установлен **без драйвера** (рабочий Adrenalin не тронут);
-  драйверный `amdhip64.dll` 5.7 грузит и исполняет gfx803 HSACO.
-- Тулчейн: clang 17 из HIP SDK, STL VS 17.8, обёртка `tools/toolchain/hipcc`,
-  сборка `work\env.bat` + `work\build-hip.bat`.
-- Патчи в `patches/cycles-gfx803/`:
-  `0001` гейт `hipSupportsDevice`, `0002` опция `CYCLESRX_HIP_SDK_5`,
-  `0003` пропуск проверки версии драйвера, `0004` трассировка запусков +
-  синхронные копии/поллинг/`hipStreamDefault`, `0005` фикс компиляции объёмов,
-  `0006`/`0007` тени на плоских гранях, `0008` GL-interop под
-  `CYCLESRX_HIP_GL_INTEROP`, `0009` OCIO view transform в standalone.
-- JIT-компиляция ядер с кэшем `build/hip/bin/cache/kernels/` (3,5 мин на набор
-  фич, ~6 мин для volume-набора).
-- Обход падений драйвера: `work/render-retry.bat` (повтор процесса),
-  `work/test-gpu-matrix.sh` (матрица с ретраями).
-- CPU-эталон для сравнения: `build\cpu\bin\cycles.exe` (MSVC, 8 потоков).
+### 2.2. Infrastructure
 
-### 2.3. Производительность (финальная сборка)
+- HIP SDK 5.7.1 installed **without its driver** (the working Adrenalin install is
+  untouched); the driver's `amdhip64.dll` 5.7 loads and executes gfx803 HSACO.
+- Toolchain: clang 17 from the HIP SDK, VS 17.8 STL, the `tools/toolchain/hipcc`
+  wrapper, builds through `work\env.bat` + `work\build-hip.bat`.
+- Patches in `patches/cycles-gfx803/`:
+  `0001` gate on `hipSupportsDevice`, `0002` the `CYCLESRX_HIP_SDK_5` option,
+  `0003` skip the driver version check, `0004` launch tracing plus
+  synchronous copies/polling/`hipStreamDefault`, `0005` volume compilation fix,
+  `0006`/`0007` shadows on flat faces, `0008` GL interop behind
+  `CYCLESRX_HIP_GL_INTEROP`, `0009` OCIO view transform in standalone.
+- JIT kernel compilation with a cache in `build/hip/bin/cache/kernels/` (3.5 min per
+  feature set, ~6 min for the volume set).
+- Driver crash workaround: `work/render-retry.bat` (restarts the process),
+  `work/test-gpu-matrix.sh` (matrix with retries).
+- CPU reference for comparison: `build\cpu\bin\cycles.exe` (MSVC, 8 threads).
 
-Полное время процесса, CPU — Xeon E5-2650 v2 (8C/8T):
+### 2.3. Performance (final build)
 
-| Сцена | GPU | CPU | Ускорение |
+Full process time, CPU is a Xeon E5-2650 v2 (8C/8T):
+
+| Scene | GPU | CPU | Speedup |
 |---|---|---|---|
-| monkey flat, 1280×720, 256 spp | 10,7 с | 48,8 с | **4,6×** |
-| monkey flat, 800×500, 256 spp | 8,0 с | 26,5 с | **3,3×** |
-| cube+sky hosek, 800×500, 256 spp | 5,9 с | 8,6 с | 1,5× |
-| cube volume, 800×500, 64 spp | 8,7 с | 11,0 с | 1,3× |
-| monkey flat, 16×16, 1 spp | 4,7 с | 3,4 с | 0,7× |
+| monkey flat, 1280×720, 256 spp | 10.7 s | 48.8 s | **4.6×** |
+| monkey flat, 800×500, 256 spp | 8.0 s | 26.5 s | **3.3×** |
+| cube+sky hosek, 800×500, 256 spp | 5.9 s | 8.6 s | 1.5× |
+| cube volume, 800×500, 64 spp | 8.7 s | 11.0 s | 1.3× |
+| monkey flat, 16×16, 1 spp | 4.7 s | 3.4 s | 0.7× |
 
-Чистый рендер без ~4,5 с запуска GPU-процесса — **≈8×** быстрее CPU. На мелких
-кадрах фиксированная стоимость запуска (загрузка модуля 4,6 МБ, инициализация
-78 ядер) перевешивает.
+Pure render time, with the ~4.5 s GPU process startup taken out, is **≈8×** faster
+than the CPU. On small frames the fixed startup cost (loading a 4.6 MB module,
+initializing 78 kernels) outweighs the gain.
 
 ---
 
-## 3. Что работает с оговорками
+## 3. What works with caveats
 
-### 3.1. Гонка драйверного HIP-рантайма (решена хуком)
+### 3.1. Driver HIP runtime race (solved with a hook)
 
-**Статус на 9 декабря: обход найден и входит в поставку.** Шим подменяет
-`release()` в памяти драйвера; функция ищется по 48-байтному отпечатку
-(на проверенной сборке — `+0x3A8D60`), статус — в `%TEMP%\cyclesrx-hook.status`.
-Серия 12/12 процессов с кодом 0; на испорченном отпечатке хук не ставится, и
-падение возвращается — то есть работает именно он. Подробности: `docs/12 §3`.
+**Status as of December 9: the workaround exists and ships with the build.** The shim
+replaces `release()` in the driver's memory; it locates the function by a 48-byte
+fingerprint (`+0x3A8D60` on the verified build) and reports status in
+`%TEMP%\cyclesrx-hook.status`. All 12/12 processes exited with code 0.
+With a corrupted fingerprint the hook is not installed and the crash returns, so the
+hook is what makes the difference. Details in `docs/12 §3`.
 
-Ниже — исходное описание симптома (для истории).
+The original symptom description follows, kept for the record.
 
-Симптом: `0xC0000005` (AV) в `amdhip64.dll+0x3a8d72` через ~5 с после старта
-рендера, независимо от сцены; воспроизводится и вне Cycles (в изолированном
-`host_launch_loop.exe` с тем же HSACO). Модули ядра побайтово идентичны
-(md5 `a5233ec7…`), значит это не код Cycles.
+Symptom: `0xC0000005` (AV) in `amdhip64.dll+0x3a8d72` about 5 s after render start,
+regardless of the scene; it reproduces outside Cycles as well (in a standalone
+`host_launch_loop.exe` with the same HSACO). The kernel modules are byte-identical
+(md5 `a5233ec7…`), so this is not Cycles code.
 
-- Частота (до хука): ~50 % на процесс (4/8 у volume 160×100, 3/6 у volume 800×500,
-  9/9 матрица проходит за счёт ретраев).
-- Падения всегда ранние — потеря работы минимальна; повтор процесса даёт
-  практически гарантированный результат за 5–10 попыток.
-- Что проверено и не помогло: инлайн-флаги, ограничение числа путей,
-  асинхронные/синхронные копии, pinned staging, `hipStreamDefault/NonBlocking`,
-  задержка инициализации, 256 нитей/128 регистров (последнее вообще не
-  запускается: `Launch failed`).
-- Причина — гонка в completion-пути драйвера при работе с pageable-памятью.
-  Лечится только подменой `release()` (см. выше); на чужой сборке драйвера —
-  ретраями.
+- Rate (before the hook): ~50 % per process (4/8 on volume 160×100, 3/6 on volume
+  800×500; the 9/9 matrix passes thanks to retries).
+- The crashes are always early, so lost work is minimal; restarting the process gives
+  a near-certain result within 5–10 attempts.
+- Tried and did not help: inline flags, limiting the number of paths,
+  asynchronous/synchronous copies, pinned staging, `hipStreamDefault/NonBlocking`,
+  a delayed init, 256 threads/128 registers (the last one does not launch at all:
+  `Launch failed`).
+- The cause is a race in the driver's completion path when it works with pageable
+  memory. Only replacing `release()` fixes it (see above); on someone else's driver
+  build, retries do.
 
-### 3.2. JIT-компиляция ядер
+### 3.2. JIT kernel compilation
 
-- `--genco` в Windows-сборке clang не работает; ядро компилируется в ELF и
-  грузится как clang offload bundle.
-- Первая компиляция набора фич: 3,5 мин (surface), ~6 мин (volume).
-- Кэш инвалидируется при правке **любого** файла под `CYCLES_KERNEL_PATH`
-  (`work/cycles/src`), т.к. хэш считается по всему дереву. Для ускорения
-  итераций хэш нужно сузить до `src/kernel` (+ `src/util`).
+- `--genco` does not work in the Windows clang build; the kernel compiles to ELF and
+  loads as a clang offload bundle.
+- First compilation of a feature set: 3.5 min (surface), ~6 min (volume).
+- The cache invalidates when **any** file under `CYCLES_KERNEL_PATH`
+  (`work/cycles/src`) is touched, because the hash covers the whole tree. To speed up
+  iteration the hash needs to be narrowed to `src/kernel` (+ `src/util`).
 
-### 3.3. Производительность на объёмах
+### 3.3. Volume performance
 
-Замер 11 декабря (Blender 5.3.1, прекомпилированное ядро, куб с Principled
-Volume, 320×200, `bench/bench_volume.py`):
+Measured December 11 (Blender 5.3.1, precompiled kernel, cube with Principled Volume,
+320×200, `bench/bench_volume.py`):
 
-| spp | GPU | CPU | Ускорение |
+| spp | GPU | CPU | Speedup |
 |---|---|---|---|
-| 32 | 1,71 с | 0,98 с | 0,6× |
-| 128 | 2,18 с | 4,37 с | **2,0×** |
-| 512 | 4,09 с | 12,29 с | **3,0×** |
+| 32 | 1.71 s | 0.98 s | 0.6× |
+| 128 | 2.18 s | 4.37 s | **2.0×** |
+| 512 | 4.09 s | 12.29 s | **3.0×** |
 
-Картинки при 512 spp совпадают (max 1/255 на 0,1 % пикселей, mean 3,9e-6).
-Проигрыш только на малых сэмплах — фиксированная стоимость запуска GPU-процесса
-(~1 с загрузки модуля). Критерий «GPU быстрее CPU на объёмах при 128–512 spp»
-выполнен; тюнинг объёмного ядра (регистры, раскладка NanoVDB) остаётся
-желательным, но не блокирует паритет. Прежняя цифра 1,3× относилась к
-standalone-сборке при 64 spp и включала накладные расходы старта.
+The images at 512 spp match (max 1/255 on 0.1 % of pixels, mean 3.9e-6). The only
+loss is at low sample counts, where the fixed GPU process startup (~1 s of module
+loading) dominates. The criterion "GPU faster than CPU on volumes at 128–512 spp" is
+met; tuning the volume kernel (registers, NanoVDB layout) is still desirable but does
+not block parity. The earlier 1.3× figure came from the standalone build at 64 spp and
+included startup overhead.
 
-**До появления хука** (см. §3.1) при ~50 % падений ретраи могли сделать полное
-время хуже CPU; сейчас падений нет, и вопрос ретраев снят.
+**Before the hook appeared** (see §3.1), with crashes on ~50 % of runs, retries could
+make the full time worse than the CPU; there are no crashes now, so the retry question
+is closed.
 
 ---
 
-## 4. Что НЕ реализовано / не проверено (остаток до полного паритета)
+## 4. What is NOT implemented / not verified (the gap to full parity)
 
-### 4.1. Аппаратные функции новых GPU
+### 4.1. Hardware features of newer GPUs
 
-| Функция | На новых GPU | На gfx803 | Что осталось |
+| Feature | On newer GPUs | On gfx803 | What remains |
 |---|---|---|---|
-| Аппаратная трассировка (HIP-RT) | RDNA3+, CDNA | ❌ нет RT-ядер | Недостижимо на gfx803; возможен только программный BVH (уже есть) |
-| GPU-денойз OIDN (HIP/SYCL) | есть | ❌ нет | Доказано 11.12: в `OpenImageDenoise_device_hip.dll` прошиты только gfx902/909/90c, gfx1030–1036, gfx1100–1103, gfx1150–1152, gfx1200/1201; gfx803 в списке нет, в библиотеке есть строка «unsupported HIP device architecture». `scene.cycles.denoising_use_gpu=True` тихо откатывается на CPU OIDN |
-| GPU-денойз OptiX/Metal | есть | ❌ | Не применимо (другой вендор) |
-| Вьюпортный interop (GL/Vulkan) | есть | ❌ | Реализовать `graphics_interop` для HIP-GL и собрать Blender |
-| Мульти-GPU | есть | ❓ | Проверить 2+ карты, распределение тайлов |
-| Прекомпилированные ядра (fatbin) | есть | ❌ | Собрать `.fatbin.zst` для gfx803 и научить `compile_kernel` их находить |
+| Hardware ray tracing (HIP-RT) | RDNA3+, CDNA | ❌ no RT cores | Out of reach on gfx803; only a software BVH is possible (already there) |
+| GPU denoising OIDN (HIP/SYCL) | yes | ❌ no | Proven on 11.12: `OpenImageDenoise_device_hip.dll` ships support only for gfx902/909/90c, gfx1030–1036, gfx1100–1103, gfx1150–1152, gfx1200/1201; gfx803 is not on the list, and the library carries the string "unsupported HIP device architecture". `scene.cycles.denoising_use_gpu=True` silently falls back to CPU OIDN |
+| GPU denoising OptiX/Metal | yes | ❌ | Not applicable (different vendor) |
+| Viewport interop (GL/Vulkan) | yes | ❌ | Implement `graphics_interop` for HIP-GL and build Blender |
+| Multi-GPU | yes | ❓ | Test 2+ cards, tile distribution |
+| Precompiled kernels (fatbin) | yes | ❌ | Build `.fatbin.zst` for gfx803 and teach `compile_kernel` to find them |
 
-### 4.2. Функции сцены, не проверенные на gfx803
+### 4.2. Scene features not verified on gfx803
 
-| Функция | Статус | Что нужно |
+| Feature | Status | What is needed |
 |---|---|---|
-| Текстуры изображений (PNG/EXR/TIFF) | ✅ проверено | `image_texture` в `verify_features.py` |
-| AOV/пассы (diffuse, glossy, normal, albedo) | ✅ | `aov_passes` |
-| Cryptomatte | ❓ | Не проверялся отдельно (AOV-механика та же) |
-| Motion blur (камера/объекты) | ✅ | `motion_blur` |
-| Волосы/кривые (hair, curves) | ✅ | `hair_curves` |
+| Image textures (PNG/EXR/TIFF) | ✅ verified | `image_texture` in `verify_features.py` |
+| AOV/passes (diffuse, glossy, normal, albedo) | ✅ | `aov_passes` |
+| Cryptomatte | ❓ | Not tested on its own (the AOV machinery is the same) |
+| Motion blur (camera/objects) | ✅ | `motion_blur` |
+| Hair/curves (hair, curves) | ✅ | `hair_curves` |
 | Point clouds | ✅ | `point_cloud` |
 | Subdivision surface | ✅ | `subdivision` |
 | Baking | ✅ | `bake` (diff 0.0000) |
 | Light tree / many-light sampling | ✅ | `many_lights` |
 | Shadow catcher | ✅ | `shadow_catcher` |
-| Денойз (OIDN CPU) | ✅ | Штатный путь; GPU-денойз на gfx803 невозможен (см. §4.1) |
-| Процедурные текстуры (wave, voronoi, magic, musgrave, brick, …) | ✅ | Проверено 11.12: wave/voronoi/magic/brick/checker/noise — GPU vs CPU, diff mean 3e-6 (`verify_features.py --only-procedural`) |
-| Цветокоррекция OCIO | ⚠️ выкл в CLI | Включить `$OCIO`, проверить |
+| Denoising (OIDN CPU) | ✅ | The standard path; GPU denoising is impossible on gfx803 (see §4.1) |
+| Procedural textures (wave, voronoi, magic, musgrave, brick, …) | ✅ | Verified on 11.12: wave/voronoi/magic/brick/checker/noise, GPU vs CPU, diff mean 3e-6 (`verify_features.py --only-procedural`) |
+| OCIO color management | ⚠️ off in the CLI | Enable `$OCIO`, verify |
 
-### 4.3. Интеграция и платформа
+### 4.3. Integration and platform
 
-| Пункт | Статус | Что нужно |
+| Item | Status | What is needed |
 |---|---|---|
-| Blender 5.3 с нашим Cycles | ❌ | Собрать `intern/cycles` в Blender, применить патчи, проверить UI-рендер |
-| Вьюпорт (интерактивный рендер) | ❌ | Interop + события Blender |
-| Linux-путь | ❌ | Проверить ROCm-форк сообщества (вне Windows) |
-| Стабильность 100/100 запусков | ❌ | Устранить гонку драйвера или подобрать версию рантайма |
-| Дистрибутив (установщик/архив) | ❌ | Упаковать build + кэш ядер + скрипты |
+| Blender 5.3 with our Cycles | ❌ | Build `intern/cycles` into Blender, apply the patches, verify a UI render |
+| Viewport (interactive rendering) | ❌ | Interop + Blender events |
+| Linux path | ❌ | Test the community ROCm fork (outside Windows) |
+| Stability over 100/100 runs | ❌ | Fix the driver race or find a runtime version that behaves |
+| Distribution (installer/archive) | ❌ | Package the build + kernel cache + scripts |
 
 ---
 
-## 5. Дорожная карта до полного паритета
+## 5. Roadmap to full parity
 
-### Этап 1. Стабильность (критично)
+### Stage 1. Stability (critical)
 
-1. Локализовать гонку: собрать минимальный репро (`host_launch_loop`) с
-   пошаговым включением HIP-вызовов; проверить разные версии `amdhip64.dll`
-   (5.7.0/5.7.1/6.x) на совместимость с gfx803.
-2. Проверить гипотезу «драйвер + pageable staging»: полностью pinned-путь
-   (уже пробовали — подвешивает; нужен другой механизм, например,
-   `hipMemcpyAsync` в отдельный поток с событием).
-3. Критерий: 100 запусков подряд без падений на матрице 9 сцен.
+1. Localize the race: build a minimal repro (`host_launch_loop`) that turns HIP calls
+   on step by step, and test different `amdhip64.dll` versions (5.7.0/5.7.1/6.x) for
+   compatibility with gfx803.
+2. Test the "driver + pageable staging" hypothesis with a fully pinned path (already
+   tried, it hangs; a different mechanism is needed, for example `hipMemcpyAsync` into
+   a separate thread with an event).
+3. Criterion: 100 consecutive runs without a crash on the 9-scene matrix.
 
-### Этап 2. Скорость и запуск
+### Stage 2. Speed and startup
 
-1. Прекомпиляция ядер: собрать ELF для всех наборов фич, упаковать в
-   `.fatbin.zst`, научить `compile_kernel` искать их (сейчас ищет `lib/*.fatbin.zst`).
-2. Сузить хэш кэша до `src/kernel` + `src/util` — правки host-кода перестанут
-   инвалидировать ядра.
-3. Тюнинг ядер: 1024 нити/64 VGPR — рабочая точка; проверить 512/96, 1024/80;
-   измерить спиллы и время на volume.
+1. Kernel precompilation: build ELF for every feature set, pack it into `.fatbin.zst`,
+   teach `compile_kernel` to look for them (right now it looks at `lib/*.fatbin.zst`).
+2. Narrow the cache hash to `src/kernel` + `src/util`, so edits to host code stop
+   invalidating kernels.
+3. Kernel tuning: 1024 threads/64 VGPR is the working point; test 512/96, 1024/80;
+   measure spills and volume time.
 
-### Этап 3. Функции сцены
+### Stage 3. Scene features
 
-По каждой позиции из §4.2: сцена → прогон → сравнение с CPU → фикс.
-Приоритет: image-текстуры, AOV, motion blur, hair, subdivision, baking,
-light tree.
+For each item from §4.2: scene, run, compare with the CPU, fix. Priority: image
+textures, AOV, motion blur, hair, subdivision, baking, light tree.
 
-### Этап 4. Денойз
+### Stage 4. Denoising
 
-1. Проверить OIDN CPU на CPU-девайсе (собрано).
-2. Выяснить, поддерживает ли OIDN 2.x SYCL-девайс gfx803 (список поддерживаемых
-   GPU ограничен; вероятно, нет).
-3. Если нет — оставить CPU-денойз как штатный путь.
+1. Verify OIDN CPU on the CPU device (already built).
+2. Find out whether OIDN 2.x supports a SYCL device on gfx803 (the supported GPU list
+   is short; probably not).
+3. If not, keep CPU denoising as the standard path.
 
-### Этап 5. Blender и вьюпорт
+### Stage 5. Blender and the viewport
 
-1. Собрать Blender 5.3 с патчами `patches/cycles-gfx803/`.
-2. Реализовать `graphics_interop` (HIP-GL) для вьюпорта.
-3. Проверить интерактивный рендер и F12.
+1. Build Blender 5.3 with the `patches/cycles-gfx803/` patches.
+2. Implement `graphics_interop` (HIP-GL) for the viewport.
+3. Verify interactive rendering and F12.
 
-### Этап 6. Мульти-GPU и Linux
+### Stage 6. Multi-GPU and Linux
 
-1. Проверить 2+ карты (тайлы, память).
-2. Linux: ROCm-форк сообщества / ROCm 6.x с gfx803-патчами.
-
----
-
-## 6. Критерии готовности (чеклист)
-
-- [x] 100/100 запусков без падений — **300/300** (`bench/stability_300.json`, 9 декабря).
-- [x] Все сцены §4.2 проходят и совпадают с CPU — **16/16** (`verify_features.py`),
-      допуск — единицы пикселей на 1/255.
-- [x] Время запуска рендера < 1 с — прекомпилированное ядро, ~0,5–1 с.
-- [x] GPU быстрее CPU на объёмах при 128–512 spp — 2,0× / 3,0× (§3.3).
-- [x] Денойз проверен и включён — CPU OIDN (GPU-денойз на gfx803 невозможен, §4.1).
-- [x] Blender 5.3 рендерит в UI и вьюпорте — через шим, без пересборки Blender
-      (вьюпорт копированием; interop не реализован).
-- [ ] Мульти-GPU проверен — второй карты нет, статус «не тестировалось».
-- [x] Дистрибутив с прекомпилированным ядром и установщиком — `dist/CyclesRX-0.2.1.zip`.
-
-Итого: единственный незакрытый пункт чеклиста — мульти-GPU (нужна машина с двумя
-картами). Вьюпортный interop и Linux — вне критериев 1.0 (см. §4.3 и docs/12 §11).
+1. Test 2+ cards (tiles, memory).
+2. Linux: the community ROCm fork / ROCm 6.x with gfx803 patches.
 
 ---
 
-## 7. Сводная матрица «функция × новый GPU × gfx803»
+## 6. Readiness criteria (checklist)
 
-| Функция | Новые GPU (HIP/OptiX/Metal) | gfx803 (наш порт) |
+- [x] 100/100 runs without crashes: **300/300** (`bench/stability_300.json`, December 9).
+- [x] All §4.2 scenes pass and match the CPU: **16/16** (`verify_features.py`),
+      tolerance of a few pixels at 1/255.
+- [x] Render start time < 1 s: precompiled kernel, ~0.5–1 s.
+- [x] GPU faster than the CPU on volumes at 128–512 spp: 2.0× / 3.0× (§3.3).
+- [x] Denoising verified and enabled: CPU OIDN (GPU denoising is impossible on gfx803, §4.1).
+- [x] Blender 5.3 renders in the UI and in the viewport: through the shim, without
+      rebuilding Blender (the viewport goes by copying; interop is not implemented).
+- [ ] Multi-GPU verified: there is no second card, status "not tested".
+- [x] Distribution with a precompiled kernel and an installer: `dist/CyclesRX-0.2.1.zip`.
+
+In total: the only open checklist item is multi-GPU (it needs a machine with two
+cards). Viewport interop and Linux sit outside the 1.0 criteria (see §4.3 and docs/12 §11).
+
+---
+
+## 7. Summary matrix "feature × newer GPU × gfx803"
+
+| Feature | Newer GPUs (HIP/OptiX/Metal) | gfx803 (our port) |
 |---|---|---|
 | Path tracing | ✅ | ✅ |
-| Стекло/каустики | ✅ | ✅ |
+| Glass/caustics | ✅ | ✅ |
 | Sky texture | ✅ | ✅ |
-| Объёмы NanoVDB | ✅ | ✅ (с ретраями) |
+| NanoVDB volumes | ✅ | ✅ (with retries) |
 | Displacement/bump | ✅ | ✅ |
-| Адаптивный сэмплинг | ✅ | ✅ |
-| Процедурные текстуры | ✅ | ✅ (wave/voronoi/magic/brick/checker/noise, проверено 11.12) |
-| Image-текстуры | ✅ | ✅ (проверено 11.12) |
-| AOV/пассы | ✅ | ✅ |
+| Adaptive sampling | ✅ | ✅ |
+| Procedural textures | ✅ | ✅ (wave/voronoi/magic/brick/checker/noise, verified 11.12) |
+| Image textures | ✅ | ✅ (verified 11.12) |
+| AOV/passes | ✅ | ✅ |
 | Motion blur | ✅ | ✅ |
 | Hair/curves | ✅ | ✅ |
 | Point clouds | ✅ | ✅ |
 | Subdivision | ✅ | ✅ |
 | Baking | ✅ | ✅ (diff 0.0000) |
 | Light tree | ✅ | ✅ |
-| OSL | ⛔ (CPU-only и на новых) | ⛔ |
-| GPU-денойз | ✅ | ❌ (OIDN HIP не знает gfx803 — только CPU OIDN) |
-| HIP-RT | ✅ (RDNA3+) | ❌ (нет RT-ядер) |
-| Вьюпорт interop | ✅ | ❌ |
-| Прекомпилированные ядра | ✅ | ❌ (JIT 3,5–6 мин) |
-| Мульти-GPU | ✅ | ❓ |
-| Стабильность | ✅ | ✅ (хук `release()`; иначе — ретраи) |
+| OSL | ⛔ (CPU-only on new cards too) | ⛔ |
+| GPU denoising | ✅ | ❌ (OIDN HIP does not know gfx803, CPU OIDN only) |
+| HIP-RT | ✅ (RDNA3+) | ❌ (no RT cores) |
+| Viewport interop | ✅ | ❌ |
+| Precompiled kernels | ✅ | ❌ (JIT 3.5–6 min) |
+| Multi-GPU | ✅ | ❓ |
+| Stability | ✅ | ✅ (`release()` hook; otherwise retries) |
 
 ---
 
-## 8. Как проверить текущее состояние
+## 8. How to check the current state
 
 ```bat
-rem сборка
+rem build
 work\env.bat
 work\build-hip.bat
 
-rem матрица всех сцен с ретраями
+rem matrix of all scenes with retries
 bash work/test-gpu-matrix.sh
 
-rem одиночный рендер с повтором при падении драйвера
+rem single render, restarted if the driver crashes
 work\render-retry.bat work\cycles\examples\scene_monkey_flat.xml 256 800 500 build\tmp\out.png
 ```
 
-Артефакты и замеры: `bench/results.csv`, `docs/11-full-dossier.md`.
+Artifacts and measurements: `bench/results.csv`, `docs/11-full-dossier.md`.
 
 ---
 
-## 9. Обновление: интеграция в Blender и проверенный паритет (6 декабря 2026)
+## 9. Update: Blender integration and verified parity (December 6, 2026)
 
-Сделан следующий шаг: gfx803 подключён к **обычному установленному Blender 5.3** —
-без пересборки Blender и без правки `blender.exe`. Подробности и брейншторм —
-`docs/09-blender-integration.md`, инструменты — `tools/cyclesrx/`.
+The next step is done: gfx803 now runs inside **a stock installed Blender 5.3**, with no
+Blender rebuild and no patching of `blender.exe`. Details and the brainstorming session
+are in `docs/09-blender-integration.md`, the tooling in `tools/cyclesrx/`.
 
-Коротко: шим `amdhip64_6.dll` (переходник HIP 6 → драйверный HIP 5.7, 125 экспортов)
-+ предкомпилированное ядро `lib/kernel_gfx803.fatbin.zst`, собранное из исходников,
-которые Blender поставляет вместе с собой. Установка — `Install-CyclesRX.cmd`,
-полный откат — `-Revert`.
+In short: a shim named `amdhip64_6.dll` (HIP 6 to driver HIP 5.7 adapter, 125 exports)
+plus a precompiled kernel `lib/kernel_gfx803.fatbin.zst`, built from the sources Blender
+ships with itself. Install with `Install-CyclesRX.cmd`, full rollback with `-Revert`.
 
-Из матрицы §4.2 сняты вопросы по следующим пунктам (проверено на GPU, сравнение с CPU
-в одной сцене — `tools/cyclesrx/verify_features.py`):
+These items from the §4.2 matrix are now closed (verified on the GPU, compared against
+the CPU in the same scene through `tools/cyclesrx/verify_features.py`):
 
-| Функция | Было | Стало |
+| Feature | Before | After |
 |---|---|---|
-| Текстуры изображений (PNG) | ❓ | ✅ (найден и исправлен баг `hipMemoryType`) |
-| AOV/пассы (diffuse/glossy/normal/z/shadow) | ❓ | ✅ |
-| Motion blur (камера/объекты) | ❓ | ✅ |
-| Волосы/кривые (Hair Curves) | ❓ | ✅ |
+| Image textures (PNG) | ❓ | ✅ (found and fixed a `hipMemoryType` bug) |
+| AOV/passes (diffuse/glossy/normal/z/shadow) | ❓ | ✅ |
+| Motion blur (camera/objects) | ❓ | ✅ |
+| Hair/curves (Hair Curves) | ❓ | ✅ |
 | Point clouds (geometry nodes) | ❓ | ✅ |
 | Subdivision + bump | ❓ | ✅ |
 | Shadow catcher | ❓ | ✅ |
-| Light tree (6 источников) | ❓ | ✅ |
-| Объёмы (Principled Volume) | ✅ | ✅ (в той же сцене) |
-| Денойз | ⚠️ | ✅ CPU OIDN (GPU-денойз для gfx803 недоступен) |
-| Компоузер (Glare) в выводе | ❓ | ✅ |
-| Вьюпорт Cycles | ❌ | ✅ (рендерит на GPU; подтверждено запусками ядер в GUI-сессии) |
-| Blender 5.3 с GPU-рендером | ❌ | ✅ (F12/`-b`, вьюпорт, компоузер) |
-| Прекомпилированные ядра | ❌ | ✅ (JIT не нужен, старт ~0,5–1 с) |
+| Light tree (6 lights) | ❓ | ✅ |
+| Volumes (Principled Volume) | ✅ | ✅ (in the same scene) |
+| Denoising | ⚠️ | ✅ CPU OIDN (GPU denoising is unavailable for gfx803) |
+| Compositor (Glare) in the output | ❓ | ✅ |
+| Cycles viewport | ❌ | ✅ (renders on the GPU; confirmed by kernel launches in a GUI session) |
+| Blender 5.3 with GPU rendering | ❌ | ✅ (F12/`-b`, viewport, compositor) |
+| Precompiled kernels | ❌ | ✅ (no JIT needed, startup ~0.5–1 s) |
 
-Сводное сравнение GPU vs CPU на сцене из 12 функций (320×200, 32 spp, денойз):
-**max 0,0196 (≈5/255), различий выше порога 0,02 % пикселей** — расхождения только от
-шума сэмплирования и денойза.
+Overall GPU vs CPU comparison on the 12-feature scene (320×200, 32 spp, denoising):
+**max 0.0196 (≈5/255), 0.02 % of pixels differ above the threshold**, and those
+differences come only from sampling noise and denoising.
 
-Осталось нерешённым:
+Still unresolved:
 
-- **стабильность — РЕШЕНО (9 декабря, финальная версия)**: причина — драйвер
-  HIP 5.7 зовёт `release()` для записи массива объектов памяти с обнулённым
-  младшим dword. Шим ищет функцию по 48-байтному отпечатку (на проверенной
-  сборке — `+0x3A8D60`), пропускает мусорный указатель и пишет статус в
-  `%TEMP%\cyclesrx-hook.status`; при несовпадении отпечатка установщик
-  предупреждает. Проверено: 12/12 процессов с кодом 0, паритет с CPU не
-  изменился. Попутно исправлено падение на выходе (шим выгружался раньше
-  teardown драйвера). Прежний обход `Render-Retry.cmd` остаётся для чужих
-  сборок драйвера;
-- **standalone `cycles.exe` — РЕШЕНО (9 декабря)**: собирается как HIP6-клиент
-  (`CYCLESRX_HIP_SDK_5=OFF`), шим кладётся рядом и сам находит системный
-  `amdhip64.dll` по абсолютному пути; рендер проверен;
-- **baking** и **light linking** — проверки добавлены в `verify_features.py`
-  (`--only-bake`, `--only-light-linking`), прогон на GPU/CPU — в работе;
-- **мульти-GPU** — одна карта в системе;
-- **HIP-RT** — недостижим (нет RT-ядер);
-- **вьюпортный interop (GL/Vulkan)** — не реализован, вьюпорт идёт через копирование.
+- **stability: SOLVED (December 9, final version)**: the cause is the HIP 5.7 driver
+  calling `release()` to write an array of memory objects whose low dword is zeroed.
+  The shim locates the function by a 48-byte fingerprint (`+0x3A8D60` on the verified
+  build), skips the garbage pointer and writes status to
+  `%TEMP%\cyclesrx-hook.status`; when the fingerprint does not match, the installer
+  warns. Verified: 12/12 processes with code 0, parity with the CPU unchanged. The
+  crash on exit is fixed as well (the shim was unloading before the driver teardown).
+  The older `Render-Retry.cmd` workaround stays for other driver builds;
+- **standalone `cycles.exe`: SOLVED (December 9)**: it builds as a HIP6 client
+  (`CYCLESRX_HIP_SDK_5=OFF`), the shim is placed next to it and finds the system
+  `amdhip64.dll` by absolute path on its own; rendering verified;
+- **baking** and **light linking**: checks added to `verify_features.py`
+  (`--only-bake`, `--only-light-linking`), the GPU/CPU run is in progress;
+- **multi-GPU**: one card in the system;
+- **HIP-RT**: unreachable (no RT cores);
+- **viewport interop (GL/Vulkan)**: not implemented, the viewport goes through copying.
 
-### Тени на gfx803: причина и исправление (11 декабря)
+### Shadows on gfx803: cause and fix (December 11)
 
-**Симптом.** Плоские грани (плоскость, куб) на GPU теряли весь прямой свет: при
-1 spp плоскость была почти полностью чёрной, а при `light.use_shadow = False` кадр
-совпадал с CPU побитово.
+**Symptom.** Flat faces (plane, cube) lost all direct light on the GPU: at 1 spp the
+plane came out almost entirely black, and with `light.use_shadow = False` the frame
+matched the CPU bit for bit.
 
-**Опыты** (`bench/probe2.py`, `probe4.py`, `probe6.py`; HIP включается явно):
+**Experiments** (`bench/probe2.py`, `probe4.py`, `probe6.py`; HIP enabled explicitly):
 
-| Сцена (1 spp) | До правки |
+| Scene (1 spp) | Before the fix |
 |---|---|
-| сглаженная сфера | совпадает с CPU |
-| плоская (flat) сфера | чёрная |
-| плоскость size=2 | совпадает |
-| плоскость size=5 / 10 | «рябь»: 58–99 % пикселей чёрные |
-| плоскость size=20 | совпадает |
-| куб | чёрный |
+| shaded sphere | matches the CPU |
+| flat sphere | black |
+| plane size=2 | matches |
+| plane size=5 / 10 | "ripple": 58–99 % of pixels black |
+| plane size=20 | matches |
+| cube | black |
 
-Два одинаковых прогона одной и той же сцены расходились на **11 % пикселей** —
-результат теневого теста был недетерминирован.
+Two identical runs of the same scene differed on **11 % of pixels**, so the shadow test
+result was nondeterministic.
 
-**Причина.** Теневые лучи шли «непрозрачным» путём
-(`integrate_intersect_shadow_opaque` → `scene_intersect_shadow` → внешняя
-(`noinline`) `bvh_intersect` из `bvh/traversal.h`). На этой связке
-драйвер/компилятор она возвращает нестабильный `bool`: `isect`, который
-заполняется через указатель на private-память, читается как «попадание»
-случайным образом. Инлайновый путь прозрачных теней (`bvh/shadow_all.h`) считает
-верно — это доказано принудительным включением (режим 34 диагностического ядра:
-кадр совпал с CPU побитово). Visibility, чтение `shadow_path.flag` из стейта и
-`shade_shadow` исправны (проверено режимами 31 и 33).
+**Cause.** Shadow rays took the "opaque" path
+(`integrate_intersect_shadow_opaque` → `scene_intersect_shadow` → the out-of-line
+(`noinline`) `bvh_intersect` from `bvh/traversal.h`). On this driver/compiler pair that
+call returns an unstable `bool`: `isect`, which is filled through a pointer to private
+memory, reads as a hit at random. The inlined transparent shadow path
+(`bvh/shadow_all.h`) computes correctly, proven by forcing it on (mode 34 of the
+diagnostic kernel produced a frame matching the CPU bit for bit). Visibility, reading
+`shadow_path.flag` from state, and `shade_shadow` are all fine (checked with modes 31
+and 33).
 
-**Исправление — два патча** (`patches/cycles-gfx803/`):
+**The fix is two patches** (`patches/cycles-gfx803/`):
 
-- `0006-shadow-ray-offset-flat` — для плоских треугольников теневой луч стартует
-  со смещением по геометрической нормали (`P += Ng * 1e-4f * (1 + |P|)`), а не
-  ровно на поверхности;
-- `0007-shadow-transparent-path` — теневые лучи всегда идут через инлайновый
-  transparent-путь. Для сцен без прозрачных поверхностей он останавливается на
-  первом непрозрачном попадании (`throughput → 0`) — поведение то же.
+- `0006-shadow-ray-offset-flat`: for flat triangles the shadow ray starts offset along
+  the geometric normal (`P += Ng * 1e-4f * (1 + |P|)`), not exactly on the surface;
+- `0007-shadow-transparent-path`: shadow rays always take the inlined transparent path.
+  For scenes without transparent surfaces it stops at the first opaque hit
+  (`throughput → 0`), so behaviour is the same.
 
-**Проверка после правки** (GPU vs CPU):
+**Verification after the fix** (GPU vs CPU):
 
-| Сцена | max diff | Пикселей > 1/255 |
+| Scene | max diff | Pixels > 1/255 |
 |---|---|---|
-| плоскость, свет сверху (z = 1.5 / 5 / 50) | 3e-5 | 0,5 % (округление float) |
-| плоскость, свет сбоку (640×400) | 1/255 | 9 из 768 000 |
-| куб | 0 | 0 |
-| сфера сглаженная / плоская | 1/255 | 6 из 768 000 |
+| plane, light from above (z = 1.5 / 5 / 50) | 3e-5 | 0.5 % (float rounding) |
+| plane, light from the side (640×400) | 1/255 | 9 of 768,000 |
+| cube | 0 | 0 |
+| shaded / flat sphere | 1/255 | 6 of 768,000 |
 
-Два одинаковых прогона теперь совпадают побитово — недетерминизм исчез.
-Вьюпорт использует то же ядро, поэтому артефакты света во вьюпорте исправлены
-той же правкой; подтверждено прогоном `viewport_check.py` 11.12: вьюпорт
-`Layout/RENDERED`, device=GPU, 16 spp, куб освещён верно (верх светлый, левая
-грань в тени), `splash=0`, драйвер после прогона `Status: OK`.
+Two identical runs now match bit for bit, so the nondeterminism is gone. The viewport
+uses the same kernel, so the lighting artifacts in the viewport are fixed by the same
+change; confirmed by a `viewport_check.py` run on 11.12: viewport `Layout/RENDERED`,
+device=GPU, 16 spp, the cube is lit correctly (top bright, left face in shadow),
+`splash=0`, driver `Status: OK` after the run.
 
-В приёмку добавлена проверка `shadow_direct` (`verify_features.py --only-shadow`):
-плоскость + точечный свет, GPU vs CPU; падает, если прямой свет пропал.
-Текущий результат: `diff max=0.0000`, `mean=0.000000`.
+A `shadow_direct` check went into the acceptance suite
+(`verify_features.py --only-shadow`): plane plus point light, GPU vs CPU, failing if the
+direct light disappears. Current result: `diff max=0.0000`, `mean=0.000000`.
 
-Осталось из наблюдений: `CUEW initialization failed: Error opening the library` в
-консоли — это загрузчик CUDA, на машине без NVIDIA ему нечего открывать; к HIP
-отношения не имеет (устройства перечисляются как CPU + HIP).
+One observation left over: `CUEW initialization failed: Error opening the library` in
+the console. That is the CUDA loader, and on a machine without NVIDIA it has nothing to
+open; it has no relation to HIP (devices enumerate as CPU + HIP).

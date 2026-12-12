@@ -1,4 +1,4 @@
-/* hipGetDevicePropertiesR0600: реализуется в shim.c вручную */
+/* hipGetDevicePropertiesR0600: implemented in shim.c by hand */
 hipError_t hipDeviceGetAttribute(int* pi, hipDeviceAttribute_t attrib, hipDevice_t dev);
 hipError_t hipDriverGetVersion(int* driverVersion);
 hipError_t hipInit(unsigned int Flags);

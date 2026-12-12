@@ -1,30 +1,30 @@
-/* CyclesRX HIP shim — `amdhip64_6.dll` поверх драйверного HIP 5.7.
+/* CyclesRX HIP shim - `amdhip64_6.dll` wrapping the HIP 5.7 driver.
  *
- * Зачем: Cycles в Blender 5.x собран против HIP 6 (hipew6). Он грузит
- * `amdhip64_6.dll`, ждёт раскладку `hipDeviceProp_t` версии 6 и символ
- * `hipGetDevicePropertiesR0600`, которого в HIP 5.7 нет. Драйверный рантайм на
- * старых Radeon — HIP 5.7 (`C:\Windows\System32\amdhip64.dll`), и он нормально
- * исполняет код-объекты gfx803.
+ * Why: Cycles in Blender 5.x is built against HIP 6 (hipew6). It loads
+ * `amdhip64_6.dll`, expects the version 6 layout of `hipDeviceProp_t` and the symbol
+ * `hipGetDevicePropertiesR0600`, which HIP 5.7 does not have. The driver runtime on
+ * old Radeons is HIP 5.7 (`C:\Windows\System32\amdhip64.dll`), and it runs
+ * gfx803 code objects fine.
  *
- * Что делает шим:
- *   * 109 функций — чистые forwarders на реальный amdhip64.dll (см. gen/shim_exports.def);
- *   * hipGetDevicePropertiesR0600 — перекладывает HIP 5 → HIP 6 по полям;
- *   * hipDeviceGetAttribute — отдаёт значения из свойств устройства и правит
- *     compute capability на 10.0 для gfx80x (иначе апстрим-гейт `major >= 10`
- *     выбрасывает Polaris из списка устройств);
- *   * hipDriverGetVersion — поднимает номер драйвера до минимально принятого
- *     Cycles (60241512); реальный номер пишется в лог;
- *   * режим совместимости (по умолчанию включён): синхронные копии, обычный
- *     stream вместо non-blocking и поллинг вместо hipStreamSynchronize —
- *     ровно та конфигурация, что в standalone-сборке CyclesRX даёт стабильный
- *     рендер на gfx803 (у драйверного HIP 5.7 гонка в completion-пути).
+ * What the shim does:
+ *   * 109 functions - pure forwarders to the real amdhip64.dll (see gen/shim_exports.def);
+ *   * hipGetDevicePropertiesR0600 - maps HIP 5 to HIP 6 field by field;
+ *   * hipDeviceGetAttribute - returns values from the device properties and sets
+ *     compute capability to 10.0 for gfx80x (otherwise the upstream check `major >= 10`
+ *     drops Polaris from the device list);
+ *   * hipDriverGetVersion - raises the driver version to the minimum accepted by
+ *     Cycles (60241512); the real version goes to the log;
+ *   * compatibility mode (on by default): synchronous copies, a regular
+ *     stream instead of non-blocking, and polling instead of hipStreamSynchronize -
+ *     the same setup that keeps renders stable on gfx803 in the
+ *     standalone CyclesRX build (the HIP 5.7 driver has a race in the completion path).
  *
- * Переменные окружения:
- *   CYCLESRX_HIP_COMPAT=0|1     режим совместимости (по умолчанию 1)
- *   CYCLESRX_HIP_SERIALIZE=0|1  сериализовать запуски/копии мьютексом (0)
- *   CYCLESRX_HIP_LOG=0|1|2      журнал в %TEMP%\cyclesrx-hip.log (1)
- *   CYCLESRX_HIP_CC_SPOOF=0|1   подмена compute capability для gfx80x (1)
- *   CYCLESRX_HIP_DRV_FLOOR=N    минимальная версия драйвера (60241512)
+ * Environment variables:
+ *   CYCLESRX_HIP_COMPAT=0|1     compatibility mode (default 1)
+ *   CYCLESRX_HIP_SERIALIZE=0|1  serialize launches/copies with a mutex (0)
+ *   CYCLESRX_HIP_LOG=0|1|2      log to %TEMP%\cyclesrx-hip.log (1)
+ *   CYCLESRX_HIP_CC_SPOOF=0|1   spoof compute capability for gfx80x (1)
+ *   CYCLESRX_HIP_DRV_FLOOR=N    minimum driver version (60241512)
  */
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -39,28 +39,28 @@
 #include "gen/rx_attrs.h"
 #include "rx_props.h"
 
-/* Коды HIP (int). */
+/* HIP codes (int). */
 #define RXE_OK 0
 #define RXE_INVALID 1
 #define RXE_NO_DEVICE 100
 #define RXE_NOT_READY 600
 #define RXE_NOTSUP 801
 
-/* Типы HIP 6 из сгенерированного заголовка (без объявлений extern-указателей).
- * Оттуда же hip_Memcpy2D / HIP_MEMCPY3D / hipPointerAttribute_t — они нужны,
- * чтобы переложить hipMemoryType из HIP 6 в HIP 5 (enum'ы различаются!). */
+/* HIP 6 types from the generated header (no extern pointer declarations).
+ * The same header gives hip_Memcpy2D / HIP_MEMCPY3D / hipPointerAttribute_t, needed
+ * to map hipMemoryType from HIP 6 to HIP 5 (the enums differ!). */
 #include "gen/rx_api6.h"
 
 #define RX_EXPORT __declspec(dllexport)
 
-/* Из props5_tu.c / props6_tu.c. */
+/* From props5_tu.c / props6_tu.c. */
 size_t rx5_props_size(void);
 void rx5_props_read(const void *props5, rx_props *out);
 size_t rx6_props_size(void);
 void rx6_props_write(void *props6, const rx_props *in);
 
 /* ------------------------------------------------------------------ */
-/* Настройки из окружения                                             */
+/* Settings from the environment                                      */
 /* ------------------------------------------------------------------ */
 
 static int rx_env_int(const char *name, int def)
@@ -90,19 +90,19 @@ static int g_emu_prefix;
 static FARPROC rx_sym(const char *name);
 void rx_log(int level, const char *fmt, ...);
 
-/* ------------------------------------------------- хук release() в драйвере
- * Причина падений: в teardown аргументов ядра драйвер обходит массив объектов
- * памяти и вызывает release() для записи, у которой обнулён младший dword
- * (мусорный указатель). Мы проверяем указатель на входе в release() и для
- * заведомо невалидного возвращаем 0, не трогая память.
+/* ------------------------------------------------- release() hook in the driver
+ * Why it crashes: during kernel argument teardown the driver walks the array of
+ * memory objects and calls release() for an entry whose low dword is zeroed
+ * (a garbage pointer). We check the pointer on entry to release() and for a
+ * clearly invalid one return 0 without touching memory.
  *
- * release() (amdhip64+0x3A8D60 на этой сборке) начинается с
+ * release() (amdhip64+0x3A8D60 in this build) starts with
  *   48 89 5C 24 08   mov [rsp+8], rbx
  *   57               push rdi
  *   48 83 EC 20      sub  rsp, 0x20
- * Первые 5 байт — целая инструкция, поэтому patch-safe: ставим E9 rel32 на
- * «шлюз» рядом с драйвером, шлюз делает абсолютный jmp на наш обработчик.
- * Трамплин = скопированные 5 байт + абсолютный jmp на fn+5.
+ * The first 5 bytes are a whole instruction, so this is patch-safe: we put an E9 rel32 to
+ * a "gateway" next to the driver, and the gateway does an absolute jmp to our handler.
+ * Trampoline = the copied 5 bytes + an absolute jmp to fn+5.
  */
 static int (*g_release_tramp)(void *);
 static int g_hook_release;
@@ -111,22 +111,22 @@ static long g_hook_skipped;
 static long g_hook_recovered;
 static DWORD g_hook_offset;
 static const char *g_hook_match = "none";
-static unsigned char *g_hook_fn;      /* пропатченный release() */
-static unsigned char g_hook_orig[5];  /* его исходные 5 байт */
+static unsigned char *g_hook_fn;      /* patched release() */
+static unsigned char g_hook_orig[5];  /* its original 5 bytes */
 
-/* Отпечаток release() из amdhip64.dll 10.0.3584.0 (RVA 0x3A8D60).
- * 48 байт; в .text этого драйвера встречается ровно один раз (проверено
- * побайтовым поиском по файлу). Первые 5 байт — целая инструкция
- * `mov [rsp+8], rbx`, поэтому трамплин копирует ровно 5 байт. */
+/* Fingerprint of release() from amdhip64.dll 10.0.3584.0 (RVA 0x3A8D60).
+ * 48 bytes; it occurs exactly once in the .text of this driver (verified
+ * by a byte-wise search over the file). The first 5 bytes are a whole instruction
+ * `mov [rsp+8], rbx`, so the trampoline copies exactly 5 bytes. */
 static const unsigned char g_release_fp[48] = {
     0x48, 0x89, 0x5C, 0x24, 0x08, 0x57, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x8B,
     0xD9, 0xBF, 0xFF, 0xFF, 0xFF, 0xFF, 0xF0, 0x0F, 0xC1, 0x79, 0x08, 0x83,
     0xEF, 0x01, 0x75, 0x16, 0x48, 0x8B, 0x11, 0xFF, 0x52, 0x08, 0x84, 0xC0,
     0x74, 0x0C, 0x4C, 0x8B, 0x03, 0x8D, 0x57, 0x01, 0x48, 0x8B, 0xCB, 0x41};
 
-/* Статус хука в %TEMP%\cyclesrx-hook.status: его читает установщик и соак.
- * Пишется при установке, при первых пропусках и далее каждые 256 — чтобы не
- * зависеть от atexit/DllMain (там loader lock и файловый ввод-вывод нельзя). */
+/* Hook status in %TEMP%\cyclesrx-hook.status: read by the installer and the soak test.
+ * Written on install, on the first skips and then every 256 - to avoid
+ * depending on atexit/DllMain (loader lock forbids file I/O there). */
 static void rx_status_write(void)
 {
   char path[MAX_PATH];
@@ -180,11 +180,11 @@ static void *rx_alloc_near(void *target, size_t size)
   return NULL;
 }
 
-/* Диагностика мусорного release(): кто зовёт, что лежит на стеке вызывающего
- * и нет ли рядом настоящего указателя (с тем же старшим dword адреса).
- * Включается CYCLESRX_HIP_HOOK_DIAG=1, пишет первые 40 пропусков. */
+/* Diagnostics for the garbage release(): who calls it, what is on the caller stack
+ * and whether a real pointer is nearby (with the same high dword of the address).
+ * Enabled by CYCLESRX_HIP_HOOK_DIAG=1, writes the first 40 skips. */
 static int g_hook_diag;
-static DWORD64 g_regs[12]; /* регистры вызывающего на входе в release() */
+static DWORD64 g_regs[12]; /* caller registers on entry to release() */
 
 static void rx_diag_bad_release(DWORD64 v)
 {
@@ -229,8 +229,8 @@ static void rx_diag_bad_release(DWORD64 v)
     }
   }
   {
-    /* r14 часто = база массива детей (см. +0x3BED90: mov rcx,[r14+rax*8]).
-     * Ищем в нём слот с нашим испорченным значением и смотрим соседей. */
+    /* r14 is often the base of the children array (see +0x3BED90: mov rcx,[r14+rax*8]).
+     * We look for the slot holding our corrupted value and inspect the neighbors. */
     DWORD64 arr = g_regs[10];
     MEMORY_BASIC_INFORMATION mbi;
     if (arr && VirtualQuery((void *)(ULONG_PTR)arr, &mbi, sizeof(mbi)) &&
@@ -292,19 +292,19 @@ static void rx_diag_bad_release(DWORD64 v)
   }
 }
 
-/* ---------------------------------------------------------------- путь B
+/* ---------------------------------------------------------------- path B
  *
- * Лечение утечки без правки драйвера: если в массиве детей испорчен слот, а
- * рядом лежит валидный сосед того же класса, ищем в куче единственный объект
- * с vtable соседа и refcount == 1 и освобождаем его.
+ * Leak fix without patching the driver. If a slot in the children array is corrupted and
+ * a valid neighbor of the same class sits nearby, search the heap for the only object
+ * with that neighbor's vtable and refcount == 1, then free it.
  *
- * Почему так можно: объект в слоте — ребёнок того же класса, что и сосед
- * (деструктор обходит один массив детей), refcount 1 означает «последняя
- * ссылка», а уникальность по vtable+refcount в арене кучи делает ошибку
- * маловероятной. Если кандидатов 0 или больше одного — не трогаем ничего
- * (как раньше: пропуск и рост памяти), поэтому поведение остаётся безопасным.
+ * Why this is acceptable: the object in the slot is a child of the same class as the
+ * neighbor; the destructor walks one children array. Refcount 1 means "the last
+ * reference", and uniqueness by vtable+refcount in the heap arena makes a mistake
+ * unlikely. If there are 0 candidates or more than one, we touch nothing
+ * (as before: skip and grow memory), so the behavior stays safe.
  *
- * Включается CYCLESRX_HIP_LEAK_FIX=1 (по умолчанию выключено).
+ * Enabled by CYCLESRX_HIP_LEAK_FIX=1 (off by default).
  */
 static int g_leak_fix;
 static long g_recover_skipped;
@@ -332,7 +332,7 @@ static int rx_ptr_readable(DWORD64 p)
 
 static int rx_recover_child(DWORD64 bad)
 {
-  const DWORD64 arr = g_regs[10]; /* r14 = база массива детей (см. +0x3BED90) */
+  const DWORD64 arr = g_regs[10]; /* r14 = base of the children array (see +0x3BED90) */
   DWORD64 tmpl = 0;
   DWORD64 vtable = 0;
   DWORD64 found = 0;
@@ -398,10 +398,10 @@ static int rx_recover_child(DWORD64 bad)
   }
 
   if (nfound >= 1) {
-    /* Уточняем по структуре: у настоящего ребёнка есть поле, указывающее на
-     * контейнер (или на массив детей). Берём смещение и значение этого поля у
-     * валидного соседа-шаблона и требуем того же от кандидата. Это уже не
-     * "похожий тип", а совпадение конкретного поля. */
+    /* Refine by structure: a real child has a field that points to the
+     * container (or to the children array). Take the offset and the value of that field from
+     * a valid template neighbor and require the same from the candidate. This is no longer
+     * "a similar type" but a match of a specific field. */
     const DWORD64 rsi = g_regs[5];
     DWORD64 container = 0;
     DWORD64 want = 0;
@@ -427,7 +427,7 @@ static int rx_recover_child(DWORD64 bad)
     if (off < 0) {
       g_recover_skipped++;
       if (g_recover_skipped <= 5) {
-        rx_log(1, "release(): у соседа нет ссылки на контейнер — пропуск (vtable=0x%llX)",
+        rx_log(1, "release(): neighbor has no container reference - skip (vtable=0x%llX)",
                (unsigned long long)vtable);
       }
       return 0;
@@ -447,7 +447,7 @@ static int rx_recover_child(DWORD64 bad)
     else {
       g_recover_skipped++;
       if (g_recover_skipped <= 5) {
-        rx_log(1, "release(): кандидатов %d, по полю +0x%X совпало %d — пропуск",
+        rx_log(1, "release(): %d candidates, %d matched field +0x%X - skip",
                nfound, off, hits);
       }
       return 0;
@@ -456,7 +456,7 @@ static int rx_recover_child(DWORD64 bad)
   else {
     g_recover_skipped++;
     if (g_recover_skipped <= 5) {
-      rx_log(1, "release(): кандидатов нет (vtable=0x%llX) — пропуск, как раньше",
+      rx_log(1, "release(): no candidates (vtable=0x%llX) - skip, as before",
              (unsigned long long)vtable);
     }
     return 0;
@@ -465,7 +465,7 @@ static int rx_recover_child(DWORD64 bad)
   g_release_tramp((void *)(ULONG_PTR)found);
   g_hook_recovered++;
   if (g_hook_recovered <= 5 || (g_hook_recovered & 0xFF) == 0) {
-    rx_log(1, "release(): освобождён восстановленный объект 0x%llX (vtable=0x%llX), всего %ld",
+    rx_log(1, "release(): freed restored object 0x%llX (vtable=0x%llX), total %ld",
            (unsigned long long)found, (unsigned long long)vtable, g_hook_recovered);
   }
   rx_status_write();
@@ -477,7 +477,7 @@ static int rx_release_hook(void *p)
   const DWORD64 v = (DWORD64)(ULONG_PTR)p;
   int bad = 0;
   if (v == 0 || (v & 0xFFFFFFFFull) == 0) {
-    bad = 1; /* ровно наша подпись: 0x<hi32>00000000 */
+    bad = 1; /* exactly our signature: 0x<hi32>00000000 */
   }
   else {
     MEMORY_BASIC_INFORMATION mbi;
@@ -492,7 +492,7 @@ static int rx_release_hook(void *p)
     }
     g_hook_skipped++;
     if (g_hook_skipped <= 5) {
-      rx_log(1, "release(): пропущен мусорный указатель 0x%llX (всего %ld)",
+      rx_log(1, "release(): skipped garbage pointer 0x%llX (total %ld)",
              (unsigned long long)v, g_hook_skipped);
     }
     if (g_hook_skipped <= 8 || (g_hook_skipped & 0xFF) == 0) {
@@ -506,8 +506,8 @@ static int rx_release_hook(void *p)
   return g_release_tramp ? g_release_tramp(p) : 0;
 }
 
-/* Поиск release() в .text драйвера по отпечатку. Возвращает указатель на
- * первое совпадение и число совпадений; смещение считается от базы модуля. */
+/* Search for release() in the driver .text by fingerprint. Returns a pointer to
+ * the first match and the number of matches; the offset is from the module base. */
 static unsigned char *rx_scan_release(void *dll, int *hits)
 {
   unsigned char *base = (unsigned char *)dll;
@@ -553,29 +553,29 @@ static void rx_install_release_hook(void *dll)
   unsigned char *fn = rx_scan_release(dll, &hits);
   if (!fn) {
     g_hook_match = "missing";
-    rx_log(0, "хук release(): отпечаток не найден в .text (другая сборка драйвера?), "
-              "хук не ставится");
+    rx_log(0, "release hook: fingerprint not found in .text (another driver build?), "
+              "hook not installed");
     rx_status_write();
     return;
   }
   if (hits != 1) {
     g_hook_match = "ambiguous";
-    rx_log(0, "хук release(): отпечаток найден %d раз вместо одного, хук не ставится", hits);
+    rx_log(0, "release hook: fingerprint found %d times instead of one, hook not installed", hits);
     rx_status_write();
     return;
   }
   g_hook_offset = (DWORD)(fn - (unsigned char *)dll);
   g_hook_match = "scan";
-  rx_log(1, "хук release(): найден по отпечатку +0x%lX", (unsigned long)g_hook_offset);
+  rx_log(1, "release hook: found by fingerprint +0x%lX", (unsigned long)g_hook_offset);
 
   unsigned char *page = (unsigned char *)rx_alloc_near(fn, 0x1000);
   if (!page) {
-    rx_log(0, "хук release(): не удалось выделить страницу рядом с драйвером");
+    rx_log(0, "release hook: failed to allocate a page next to the driver");
     return;
   }
-  /* шлюз: сохраняем регистры вызывающего в g_regs и прыгаем в обработчик.
-   * Так мы видим rcx/rdx/r8/r9/rbx/rsi/rdi/rbp/r12-r15 НА ВХОДЕ в release(),
-   * пока пролог C-функции их не затёр. r11 — волатильный скретч по ABI. */
+  /* gateway: save the caller registers in g_regs and jump to the handler.
+   * This way we see rcx/rdx/r8/r9/rbx/rsi/rdi/rbp/r12-r15 ON ENTRY to release(),
+   * before the C function prologue clobbers them. r11 is volatile scratch under the ABI. */
   {
     unsigned char *q = page;
     const DWORD64 regs_addr = (DWORD64)(ULONG_PTR)&g_regs;
@@ -601,12 +601,12 @@ static void rx_install_release_hook(void *dll)
     *q++ = 0x49; *q++ = 0xBB; memcpy(q, &handler_addr, 8); q += 8; /* mov r11, handler */
     *q++ = 0x41; *q++ = 0xFF; *q++ = 0xE3;                        /* jmp r11 */
     if (q > page + 0x100) {
-      rx_log(0, "хук release(): шлюз не влез в страницу");
+      rx_log(0, "release hook: gateway did not fit into the page");
       return;
     }
   }
 
-  /* трамплин: 5 байт пролога + абсолютный jmp на fn+5 */
+  /* trampoline: 5 bytes of the prologue + an absolute jmp to fn+5 */
   unsigned char *tramp = page + 0x100;
   memcpy(tramp, fn, 5);
   tramp[5] = 0xFF;
@@ -621,13 +621,13 @@ static void rx_install_release_hook(void *dll)
       _snprintf_s(hex + bi * 3, 4, _TRUNCATE, "%02X ", (unsigned)page[bi]);
     }
     hex[3 * 24] = 0;
-    rx_log(1, "хук release(): шлюз[%d] %s", (int)((ULONG_PTR)&g_regs ? 1 : 0), hex);
+    rx_log(1, "release hook: gateway[%d] %s", (int)((ULONG_PTR)&g_regs ? 1 : 0), hex);
   }
 
   DWORD old = 0;
   if (!VirtualProtect(fn, 16, PAGE_EXECUTE_READWRITE, &old)) {
     g_hook_match = "protect";
-    rx_log(0, "хук release(): VirtualProtect не удался (%lu)", (unsigned long)GetLastError());
+    rx_log(0, "release hook: VirtualProtect failed (%lu)", (unsigned long)GetLastError());
     rx_status_write();
     return;
   }
@@ -640,14 +640,14 @@ static void rx_install_release_hook(void *dll)
   FlushInstructionCache(GetCurrentProcess(), fn, 16);
   g_hook_release = 1;
   rx_status_write();
-  rx_log(1, "хук release(): установлен (+0x%lX, fn=0x%p, шлюз=0x%p)",
+  rx_log(1, "release hook: installed (+0x%lX, fn=0x%p, gateway=0x%p)",
          (unsigned long)g_hook_offset, (void *)fn, (void *)page);
 }
 
-/* ------------------------------------------------------------ VEH-логгер
- * Ловит AV внутри драйвера, пишет регистры и стек, развёрнутый по .pdata
- * (RtlVirtualUnwind), в тот же журнал. Нужен, чтобы узнать, откуда драйвер
- * взял испорченный указатель. Включается CYCLESRX_HIP_VEH=1.
+/* ------------------------------------------------------------ VEH logger
+ * Catches AV inside the driver, writes the registers and the stack unwound via .pdata
+ * (RtlVirtualUnwind) to the same log. Needed to learn where the driver
+ * got the corrupted pointer from. Enabled by CYCLESRX_HIP_VEH=1.
  */
 static void rx_veh_modoff(DWORD64 addr, char *out, size_t n)
 {
@@ -691,7 +691,7 @@ static LONG CALLBACK rx_veh(PEXCEPTION_POINTERS ep)
   char b[300];
   rx_veh_modoff((DWORD64)c->Rip, b, sizeof(b));
   fprintf(f, "VEH: AV %s addr=0x%llX rip=%s\n",
-          ep->ExceptionRecord->ExceptionInformation[0] ? "ЗАПИСЬ" : "чтение",
+          ep->ExceptionRecord->ExceptionInformation[0] ? "WRITE" : "read",
           (unsigned long long)ep->ExceptionRecord->ExceptionInformation[1], b);
   fprintf(f, "  rax=%016llX rbx=%016llX rcx=%016llX rdx=%016llX\n",
           (unsigned long long)c->Rax, (unsigned long long)c->Rbx,
@@ -709,7 +709,7 @@ static LONG CALLBACK rx_veh(PEXCEPTION_POINTERS ep)
     fprintf(f, "  return@[rsp] = %s\n", b);
   }
   __except (EXCEPTION_EXECUTE_HANDLER) {
-    fprintf(f, "  (стек недоступен)\n");
+    fprintf(f, "  (stack unavailable)\n");
   }
 
   CONTEXT cc = *c;
@@ -742,19 +742,19 @@ static LONG CALLBACK rx_veh(PEXCEPTION_POINTERS ep)
   return EXCEPTION_CONTINUE_SEARCH;
 }
 
-/* ------------------------------------------------- эмуляция kernel_gpu_prefix_sum
- * Причина: запуск именно этого ядра через `kernelParams` валит драйвер HIP 5.7
- * (AV в amdhip64+0x3a8d72 — `release()` по указателю, у которого обнулён младший
- * dword). Через `extra` его запускать нельзя: `kernarg_segment_size` = 280 Б
- * включает hidden-аргументы (block_count, group_size, remainder, global_offset,
- * grid_dims, private_base, shared_base), которые драйвер заполняет сам, а при
- * `extra` их пришлось бы собирать вручную — при размере 20/24/32 драйвер
- * возвращает hipErrorInvalidValue (проверено).
+/* ------------------------------------------- emulation of kernel_gpu_prefix_sum
+ * Reason: launching this particular kernel via `kernelParams` crashes the HIP 5.7 driver
+ * (AV in amdhip64+0x3a8d72 - `release()` on a pointer whose low
+ * dword is zeroed). It cannot be launched via `extra`: `kernarg_segment_size` = 280 B
+ * includes hidden arguments (block_count, group_size, remainder, global_offset,
+ * grid_dims, private_base, shared_base) that the driver fills in itself. With
+ * `extra` they would have to be assembled by hand, and at size 20/24/32 the driver
+ * returns hipErrorInvalidValue (verified).
  *
- * Само ядро (src/kernel/device/gpu/parallel_prefix_sum.h) считает эксклюзивную
- * префиксную сумму counter[0..n) в prefix_sum[] и обнуляет counter[] — при любом
- * размере блока результат один и тот же, поэтому считаем на CPU.
- * n = sort_buckets (десятки-сотни int), цена — две синхронные копии.
+ * The kernel itself (src/kernel/device/gpu/parallel_prefix_sum.h) computes the exclusive
+ * prefix sum of counter[0..n) into prefix_sum[] and zeroes counter[] - for any
+ * block size the result is the same, so we compute it on the CPU.
+ * n = sort_buckets (tens to hundreds of int), the cost is two synchronous copies.
  */
 #ifdef CYCLESRX_ENABLE_EMU
 static int rx_emu_prefix_sum(hipStream_t s, void **params)
@@ -770,10 +770,10 @@ static int rx_emu_prefix_sum(hipStream_t s, void **params)
   const hipDeviceptr_t d_sums = *(const hipDeviceptr_t *)params[1];
   const int n = *(const int *)params[2];
   if (n <= 0) {
-    return RXE_OK; /* ядро не записало бы ничего */
+    return RXE_OK; /* the kernel would have written nothing */
   }
   if (n > (1 << 20)) {
-    return RXE_NOTSUP; /* страховка: это не sort_buckets */
+    return RXE_NOTSUP; /* safety net: this is not sort_buckets */
   }
 
   fn_sync fs = (fn_sync)rx_sym("hipStreamSynchronize");
@@ -784,7 +784,7 @@ static int rx_emu_prefix_sum(hipStream_t s, void **params)
   }
 
   fs(s);
-  rx_log(2, "эмуляция: синхронизация до копий ок");
+  rx_log(2, "emulation: sync before copies ok");
   int *cnt = (int *)malloc((size_t)n * sizeof(int));
   int *sum = (int *)malloc((size_t)n * sizeof(int));
   if (!cnt || !sum) {
@@ -810,14 +810,14 @@ static int rx_emu_prefix_sum(hipStream_t s, void **params)
   fs(s);
   return r;
 }
-#endif /* CYCLESRX_ENABLE_EMU: по умолчанию выключено — эксперимент не подтвердил
-          * пользу (24 запуска с эмуляцией: 9 успехов, 15 падений, см. docs/plans). */
+#endif /* CYCLESRX_ENABLE_EMU: off by default - the experiment showed no
+          * benefit (24 runs with emulation: 9 successes, 15 crashes, see docs/plans). */
 static int g_launch_api; /* 0 = hipModuleLaunchKernel, 1 = hipExtModuleLaunchKernel, 2 = hipHccModuleLaunchKernel */
 static char g_runtime_path[MAX_PATH];
 static hipStream_t g_shared_stream;
 
 /* ------------------------------------------------------------------ */
-/* Журнал                                                             */
+/* Log                                                                */
 /* ------------------------------------------------------------------ */
 
 void rx_log(int level, const char *fmt, ...)
@@ -848,7 +848,7 @@ void rx_log(int level, const char *fmt, ...)
 }
 
 /* ------------------------------------------------------------------ */
-/* Реальный рантайм                                                   */
+/* Real runtime                                                       */
 /* ------------------------------------------------------------------ */
 
 typedef struct rx_api {
@@ -898,11 +898,11 @@ static FARPROC rx_sym(const char *name)
   return g_api.dll ? GetProcAddress(g_api.dll, name) : NULL;
 }
 
-/* ------------------------------------------------------------ загрузка рантайма
- * Шим может называться amdhip64.dll (standalone-сборка) или amdhip64_6.dll
- * (Blender). В первом случае LoadLibraryA("amdhip64.dll") вернул бы сам шим,
- * и каждый форвардер ушёл бы в рекурсию — поэтому системный файл грузится
- * только по абсолютному пути (или явно через CYCLESRX_HIP_RUNTIME).
+/* ---------------------------------------------------------- runtime loading
+ * The shim may be named amdhip64.dll (standalone build) or amdhip64_6.dll
+ * (Blender). In the first case LoadLibraryA("amdhip64.dll") would return the shim
+ * itself and every forwarder would recurse - so the system file is loaded
+ * only by an absolute path (or explicitly via CYCLESRX_HIP_RUNTIME).
  */
 static char g_self_path[MAX_PATH];
 static HMODULE g_self_mod;
@@ -910,10 +910,10 @@ static HMODULE g_self_mod;
 static void rx_init_self(void)
 {
   HMODULE hm = NULL;
-  /* GET_MODULE_HANDLE_EX_FLAG_PIN: hipew на выходе делает FreeLibrary(шим),
-   * после чего драйвер ещё доигрывает teardown и зовёт release(). Если шим к
-   * этому моменту выгружен, патч прыгает в освобождённую память (AV на
-   * выходе после успешного рендера). Закрепляем модуль на весь процесс. */
+  /* GET_MODULE_HANDLE_EX_FLAG_PIN: on exit hipew does FreeLibrary(shim),
+   * after which the driver still finishes teardown and calls release(). If the shim
+   * is unloaded by then, the patch jumps into freed memory (AV on
+   * exit after a successful render). We pin the module for the whole process. */
   if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
                              GET_MODULE_HANDLE_EX_FLAG_PIN,
                          (LPCSTR)(const void *)&rx_init_self, &hm) &&
@@ -942,13 +942,13 @@ static HMODULE rx_load_system_driver(void)
         hm = NULL;
       }
       if (hm) {
-        rx_log(1, "рантайм: %s", path);
+        rx_log(1, "runtime: %s", path);
         return hm;
       }
-      rx_log(0, "LoadLibraryEx(%s) не удался (%lu)", path, (unsigned long)GetLastError());
+      rx_log(0, "LoadLibraryEx(%s) failed (%lu)", path, (unsigned long)GetLastError());
     }
     else {
-      rx_log(0, "нет файла %s", path);
+      rx_log(0, "file not found: %s", path);
     }
   }
 
@@ -960,7 +960,7 @@ static HMODULE rx_load_system_driver(void)
   if (hm) {
     char real[MAX_PATH] = {0};
     GetModuleFileNameA(hm, real, sizeof(real));
-    rx_log(1, "рантайм: %s (через LOAD_LIBRARY_SEARCH_SYSTEM32)", real);
+    rx_log(1, "runtime: %s (via LOAD_LIBRARY_SEARCH_SYSTEM32)", real);
   }
   return hm;
 }
@@ -990,7 +990,7 @@ static BOOL CALLBACK rx_init_once(PINIT_ONCE once, PVOID param, PVOID *ctx)
   g_want_hook_release = rx_env_int("CYCLESRX_HIP_HOOK_RELEASE", 1);
   if (rx_env_int("CYCLESRX_HIP_VEH", 0)) {
     AddVectoredExceptionHandler(1, rx_veh);
-    rx_log(0, "VEH-логгер установлен");
+    rx_log(0, "VEH logger installed");
   }
   {
     char api[32];
@@ -1014,17 +1014,17 @@ static BOOL CALLBACK rx_init_once(PINIT_ONCE once, PVOID param, PVOID *ctx)
   }
 
   if (g_runtime_path[0]) {
-    /* Грузим указанный рантайм и разрешаем ему искать свои зависимые DLL в его
-     * собственном каталоге: у HIP 6.x/7.x рядом лежат amd_comgr_2.dll и другие,
-     * а стандартный поиск Windows смотрит в каталог приложения, не DLL. */
+    /* Load the specified runtime and let it look for its dependent DLLs in its
+     * own directory: HIP 6.x/7.x ships amd_comgr_2.dll and others next to it,
+     * while the default Windows search looks in the app directory, not the DLL directory. */
     char dir[MAX_PATH];
     strncpy(dir, g_runtime_path, sizeof(dir) - 1);
     dir[sizeof(dir) - 1] = 0;
     char *slash = strrchr(dir, '\\');
     if (slash) {
       *slash = 0;
-      /* AddDllDirectory принимает только wide-строку; раньше сюда шёл char*,
-       * и вызов молча не работал (C4133). */
+      /* AddDllDirectory accepts only a wide string; earlier a char* was passed here,
+       * and the call silently did nothing (C4133). */
       wchar_t wdir[MAX_PATH];
       if (MultiByteToWideChar(CP_ACP, 0, dir, -1, wdir, MAX_PATH) > 0) {
         AddDllDirectory(wdir);
@@ -1037,17 +1037,17 @@ static BOOL CALLBACK rx_init_once(PINIT_ONCE once, PVOID param, PVOID *ctx)
     if (!g_api.dll) {
       const DWORD le = GetLastError();
       g_api.dll = LoadLibraryA(g_runtime_path);
-      rx_log(0, "LoadLibraryEx(%s) не удался (%lu), пробую обычный LoadLibrary: 0x%p",
+      rx_log(0, "LoadLibraryEx(%s) failed (%lu), trying plain LoadLibrary: 0x%p",
              g_runtime_path, (unsigned long)le, (void *)g_api.dll);
     }
-    rx_log(1, "рантайм задан через CYCLESRX_HIP_RUNTIME: %s -> 0x%p", g_runtime_path,
+    rx_log(1, "runtime set via CYCLESRX_HIP_RUNTIME: %s -> 0x%p", g_runtime_path,
            (void *)g_api.dll);
   }
   if (!g_api.dll) {
     g_api.dll = rx_load_system_driver();
   }
   if (!g_api.dll) {
-    rx_log(0, "FATAL: не удалось загрузить драйверный amdhip64.dll (%lu)", (unsigned long)GetLastError());
+    rx_log(0, "FATAL: failed to load the driver amdhip64.dll (%lu)", (unsigned long)GetLastError());
     return TRUE;
   }
 
@@ -1113,7 +1113,7 @@ static void rx_ensure(void)
 }
 
 /* ------------------------------------------------------------------ */
-/* Свойства устройства (кэш)                                          */
+/* Device properties (cache)                                          */
 /* ------------------------------------------------------------------ */
 
 #define RX_MAX_DEVICES 16
@@ -1157,9 +1157,9 @@ static int rx_arch_is_gfx8(const char *arch)
   return arch && strncmp(arch, "gfx80", 5) == 0;
 }
 
-/* Атрибуты, которые Cycles читает напрямую: берём из свойств устройства,
- * чтобы не зависеть от нумерации атрибутов и от того, что часть из них
- * HIP 5.7 не поддерживает. */
+/* Attributes that Cycles reads directly: take them from the device properties,
+ * so we do not depend on attribute numbering or on whether
+ * HIP 5.7 supports them at all. */
 static int rx_attr_from_props(int attr, const rx_props *p, int *out)
 {
   switch (attr) {
@@ -1280,7 +1280,7 @@ static int rx_attr_from_props(int attr, const rx_props *p, int *out)
 }
 
 
-/* Используется сгенерированными форвардерами (gen/shim_forward.c). */
+/* Used by the generated forwarders (gen/shim_forward.c). */
 void *rx_fw_lookup(const char *name)
 {
   rx_ensure();
@@ -1298,12 +1298,12 @@ void rx_missing(const char *name)
   }
   if (count < 64) {
     reported[count++] = name;
-    rx_log(0, "функция %s отсутствует в драйверном HIP-рантайме", name);
+    rx_log(0, "function %s is missing in the driver HIP runtime", name);
   }
 }
 
 /* ------------------------------------------------------------------ */
-/* Имена функций (для диагностики: видно, на каком ядре падает драйвер) */
+/* Function names (for diagnostics: which kernel the driver crashes on) */
 /* ------------------------------------------------------------------ */
 
 #define RX_MAX_FUNCS 1024
@@ -1319,8 +1319,8 @@ static void rx_fn_register(void *fn, const char *name)
   if (g_fn_count >= RX_MAX_FUNCS) {
     return;
   }
-  /* Cycles передаёт указатель на временный буфер: копируем имя, иначе в логе
-   * будет мусор. Утечка на 78 функций — не проблема, живём до выхода. */
+  /* Cycles passes a pointer to a temporary buffer: copy the name, otherwise the log
+   * gets garbage. Leaking 78 names is fine, we run until exit. */
   char *copy = _strdup(name);
   if (!copy) {
     return;
@@ -1341,7 +1341,7 @@ static const char *rx_fn_lookup(const void *fn)
 }
 
 /* ------------------------------------------------------------------ */
-/* Локальные реализации экспортов                                     */
+/* Local export implementations                                       */
 /* ------------------------------------------------------------------ */
 
 RX_EXPORT int hipGetDevicePropertiesR0600(void *props6, int dev)
@@ -1374,9 +1374,9 @@ RX_EXPORT int hipDeviceGetAttribute(int *pi, int attr, int dev)
 
   const int attr5 = rx5_attr_value(attr);
   if (attr5 < 0 || !g_api.attr) {
-    /* HIP 5.7 такого атрибута не знает: отдаём 0 без ошибки, иначе Cycles
-     * записывает «ошибку устройства» на ровном месте. */
-    rx_log(2, "attr %s (%d) нет в HIP 5.7 -> 0", rx6_attr_name(attr), attr);
+    /* HIP 5.7 does not know this attribute: return 0 without an error, otherwise Cycles
+     * records a "device error" for no reason. */
+    rx_log(2, "attr %s (%d) not in HIP 5.7 -> 0", rx6_attr_name(attr), attr);
     *pi = 0;
     return RXE_OK;
   }
@@ -1394,7 +1394,7 @@ RX_EXPORT int hipDriverGetVersion(int *v)
     g_api.driver_version(&real);
   }
   if (real < g_drv_floor) {
-    rx_log(1, "hipDriverGetVersion: реальный %d < требуемого %d, отдаём %d", real, g_drv_floor,
+    rx_log(1, "hipDriverGetVersion: real %d < required %d, returning %d", real, g_drv_floor,
            g_drv_floor);
     *v = g_drv_floor;
   }
@@ -1417,8 +1417,8 @@ RX_EXPORT int hipInit(unsigned int flags)
   rx_log(1, "hipInit(%u) -> %d", flags, r);
 
   if (r == RXE_OK && g_warmup) {
-    /* Прогрев рантайма: аллокация + заполнение + синхронизация заставляют
-     * драйвер выполнить ленивую инициализацию до первого запуска ядра. */
+    /* Runtime warm-up: allocation + fill + sync force the
+     * driver to do its lazy init before the first kernel launch. */
     typedef int (*fn_malloc)(unsigned long long *, size_t);
     typedef int (*fn_free)(unsigned long long);
     typedef int (*fn_memset)(unsigned long long, unsigned char, size_t);
@@ -1434,10 +1434,10 @@ RX_EXPORT int hipInit(unsigned int flags)
         fms(ptr, 0, 4u << 20);
         fs();
         ff(ptr);
-        rx_log(1, "прогрев рантайма выполнен (malloc/memset/sync/free 4 МБ)");
+        rx_log(1, "runtime warm-up done (malloc/memset/sync/free 4 MB)");
       }
       else {
-        rx_log(0, "прогрев: hipMalloc -> %d", rr);
+        rx_log(0, "warm-up: hipMalloc -> %d", rr);
       }
     }
   }
@@ -1457,7 +1457,7 @@ RX_EXPORT int hipCtxCreate(void **pctx, unsigned int flags, int dev)
   if (g_no_lmem_resize) {
     use_flags &= ~0x10u; /* hipDeviceLmemResizeToMax */
     if (use_flags != flags) {
-      rx_log(1, "hipCtxCreate: убран флаг hipDeviceLmemResizeToMax (0x%x -> 0x%x)", flags, use_flags);
+      rx_log(1, "hipCtxCreate: dropped hipDeviceLmemResizeToMax flag (0x%x -> 0x%x)", flags, use_flags);
     }
   }
   const int r = f(pctx, use_flags, dev);
@@ -1474,7 +1474,7 @@ RX_EXPORT int hipStreamCreate(hipStream_t *s)
   if (g_single_stream) {
     if (!g_shared_stream) {
       int r = g_api.stream_create(&g_shared_stream);
-      rx_log(1, "общий stream создан (0x%p) -> %d", (void *)g_shared_stream, r);
+      rx_log(1, "shared stream created (0x%p) -> %d", (void *)g_shared_stream, r);
       if (r != RXE_OK) {
         return r;
       }
@@ -1498,8 +1498,8 @@ RX_EXPORT int hipStreamCreateWithFlags(hipStream_t *s, unsigned int flags)
   if (g_single_stream) {
     return hipStreamCreate(s);
   }
-  /* В режиме совместимости всегда обычный stream: с non-blocking драйверный
-   * HIP 5.7 на gfx803 чаще падает в completion-пути. */
+  /* In compatibility mode always use a regular stream: with non-blocking, HIP 5.7
+   * on gfx803 crashes more often in the completion path. */
   const unsigned int use_flags = g_compat ? 0u : flags;
   int r = g_api.stream_create_flags(s, use_flags);
   rx_log(2, "hipStreamCreateWithFlags(0x%x -> 0x%x) -> %d stream=0x%p", flags, use_flags, r,
@@ -1528,8 +1528,8 @@ RX_EXPORT int hipStreamSynchronize(hipStream_t s)
     return g_api.stream_sync(s);
   }
 
-  /* Поллинг вместо блокирующего ожидания: падение драйвера происходит именно
-   * в completion-пути hipStreamSynchronize. */
+  /* Polling instead of a blocking wait: the driver crash comes from the
+   * completion path of hipStreamSynchronize. */
   long long spins = 0;
   for (;;) {
     const int r = g_api.stream_query(s);
@@ -1537,7 +1537,7 @@ RX_EXPORT int hipStreamSynchronize(hipStream_t s)
       return RXE_OK;
     }
     if (r != RXE_NOT_READY) {
-      rx_log(0, "hipStreamQuery -> %d (не NotReady), отдаём ошибку", r);
+      rx_log(0, "hipStreamQuery -> %d (not NotReady), returning the error", r);
       return r;
     }
     if (++spins < 64) {
@@ -1547,7 +1547,7 @@ RX_EXPORT int hipStreamSynchronize(hipStream_t s)
       Sleep(1);
     }
     if (spins > 600000) {
-      rx_log(0, "поллинг stream завис >10 мин, падаем в обычный synchronize");
+      rx_log(0, "stream polling stuck >10 min, falling back to normal synchronize");
       return g_api.stream_sync(s);
     }
   }
@@ -1580,7 +1580,7 @@ RX_EXPORT int hipMemcpyDtoDAsync(hipDeviceptr_t dst, hipDeviceptr_t src, size_t 
   return g_api.dtod_async ? g_api.dtod_async(dst, src, n, s) : RXE_INVALID;
 }
 
-/* --- Перекладка hipMemoryType: HIP 6 -> HIP 5 --------------------------- */
+/* --- hipMemoryType mapping: HIP 6 -> HIP 5 ------------------------------ */
 /* HIP 5: Host=0, Device=1, Array=2, Unified=3, Managed=4
  * HIP 6: Unregistered=0, Host=1, Device=2, Managed=3, Array=10, Unified=11 */
 static int rx_memtype_to5(int t6)
@@ -1619,7 +1619,7 @@ static int rx_memtype_to6(int t5)
   }
 }
 
-/* HIP 5 раскладывает HIP_MEMCPY3D с unsigned int вместо size_t и без контекстов. */
+/* HIP 5 lays out HIP_MEMCPY3D with unsigned int instead of size_t and without contexts. */
 typedef struct rx_memcpy3d5 {
   unsigned int srcXInBytes;
   unsigned int srcY;
@@ -1809,11 +1809,11 @@ RX_EXPORT int hipMemsetD32Async(hipDeviceptr_t dst, unsigned int v, size_t n, hi
   return g_api.memset_d32_async ? g_api.memset_d32_async(dst, v, n, s) : RXE_INVALID;
 }
 
-/* --- Выбор API запуска ядра ------------------------------------------- *
- * У драйвера есть три точки входа: hipModuleLaunchKernel (внутри уходит в
- * hipModuleLaunchKernelExt), а также легаси hipExtModuleLaunchKernel и
- * hipHccModuleLaunchKernel. Если «ext»-путь содержит баг на gfx803, легаси
- * может идти другой веткой кода. Переключение: CYCLESRX_HIP_LAUNCH_API=hcc|ext. */
+/* --- Kernel launch API selection -------------------------------------- *
+ * The driver has three entry points: hipModuleLaunchKernel (internally goes to
+ * hipModuleLaunchKernelExt), plus the legacy hipExtModuleLaunchKernel and
+ * hipHccModuleLaunchKernel. If the "ext" path has a bug on gfx803, the legacy one
+ * may take a different code path. Switch: CYCLESRX_HIP_LAUNCH_API=hcc|ext. */
 typedef int (*rx_fn_ext_launch)(hipFunction_t, unsigned int, unsigned int, unsigned int,
                                 unsigned int, unsigned int, unsigned int, size_t, hipStream_t,
                                 void **, void **, void *, void *, unsigned int);
@@ -1831,7 +1831,7 @@ static int rx_launch_impl(hipFunction_t f, unsigned int gx, unsigned int gy, uns
 {
   if (!g_launch_api_logged) {
     g_launch_api_logged = 1;
-    rx_log(1, "путь запуска ядра: %s",
+    rx_log(1, "kernel launch path: %s",
            g_launch_api == 1 ? "hipExtModuleLaunchKernel"
                              : (g_launch_api == 2 ? "hipHccModuleLaunchKernel" : "hipModuleLaunchKernel"));
   }
@@ -1878,17 +1878,17 @@ RX_EXPORT int hipModuleLaunchKernel(hipFunction_t f, unsigned int gx, unsigned i
   const char *nm = rx_fn_lookup((void *)f);
 #ifdef CYCLESRX_ENABLE_EMU
   if (g_emu_prefix && nm && strcmp(nm, "kernel_gpu_prefix_sum") == 0 && params && !extra) {
-    /* Точная эмуляция на CPU: ядро не запускаем, драйвер не трогаем. */
+    /* Exact CPU emulation: do not launch the kernel, do not touch the driver. */
     const int er = rx_emu_prefix_sum(s, params);
     if (er == RXE_OK) {
-      rx_log(2, "launch %s -> эмуляция на CPU (%d значений)", nm,
+      rx_log(2, "launch %s -> CPU emulation (%d values)", nm,
              params[2] ? *(const int *)params[2] : 0);
       if (locked) {
         LeaveCriticalSection(&g_serial_cs);
       }
       return RXE_OK;
     }
-    rx_log(0, "эмуляция %s не удалась (%d), запускаем на GPU", nm, er);
+    rx_log(0, "emulation of %s failed (%d), launching on GPU", nm, er);
   }
 #endif
   r = rx_launch_impl(f, gx, gy, gz, bx, by, bz, shared, s, params, extra);
@@ -1896,9 +1896,9 @@ RX_EXPORT int hipModuleLaunchKernel(hipFunction_t f, unsigned int gx, unsigned i
     LeaveCriticalSection(&g_serial_cs);
   }
   if (g_sync_launch) {
-    /* Диагностический режим: дождаться выполнения ядра, пока стек enqueue() с
-     * значениями аргументов ещё жив. Если драйвер читает kernelParams
-     * асинхронно, это убирает источник мусорных указателей. */
+    /* Diagnostic mode: wait for the kernel to finish while the enqueue() stack with
+     * the argument values is still alive. If the driver reads kernelParams
+     * asynchronously, this removes the source of garbage pointers. */
     hipStreamSynchronize(s);
   }
   if (r != RXE_OK) {
@@ -1920,12 +1920,12 @@ RX_EXPORT int hipModuleGetFunction(hipFunction_t *hfunc, hipModule_t hmod, const
   const int r = f(hfunc, hmod, name);
   if (r == RXE_OK && hfunc) {
     rx_fn_register(*hfunc, name);
-    rx_log(2, "функция ядра: %s -> 0x%p", name, (void *)*hfunc);
+    rx_log(2, "kernel function: %s -> 0x%p", name, (void *)*hfunc);
     if (g_warm_prefix && strcmp(name, "kernel_gpu_prefix_sum") == 0) {
-      /* Гипотеза H6: падение всегда на первом запуске prefix_sum (7-я позиция).
-       * Прогреваем функцию сразу при получении — до всех остальных запусков.
-       * Безопасно: в ядре всё под `if (num_values >= local_size)`, при n = 0
-       * тело не исполняется, память не трогается. */
+      /* Hypothesis H6: the crash is always on the first prefix_sum launch (7th position).
+       * We warm the function as soon as we get it - before all other launches.
+       * Safe: in the kernel everything is under `if (num_values >= local_size)`, at n = 0
+       * the body does not run and memory is not touched. */
       typedef int (*fn_malloc)(unsigned long long *, size_t);
       typedef int (*fn_free)(unsigned long long);
       typedef int (*fn_memset)(unsigned long long, unsigned char, size_t);
@@ -1948,22 +1948,22 @@ RX_EXPORT int hipModuleGetFunction(hipFunction_t *hfunc, hipModule_t hmod, const
             args[2] = &n;
             const int wr = g_api.launch(*hfunc, 1, 1, 1, 1024, 1, 1, 0, NULL, args, NULL);
             fs();
-            rx_log(1, "прогрев kernel_gpu_prefix_sum (n=0) -> %d", wr);
+            rx_log(1, "warm-up kernel_gpu_prefix_sum (n=0) -> %d", wr);
             ff(sums);
           }
           else {
-            rx_log(0, "прогрев prefix_sum: второй hipMalloc не удался");
+            rx_log(0, "prefix_sum warm-up: second hipMalloc failed");
           }
           ff(counter);
         }
         else {
-          rx_log(0, "прогрев prefix_sum: hipMalloc не удался");
+          rx_log(0, "prefix_sum warm-up: hipMalloc failed");
         }
       }
     }
     if (g_warm_kernels) {
-      /* Гипотеза H3: ленивая инициализация per-function состояния драйвера.
-       * Трогаем метаданные функции сразу, не запуская её. */
+      /* Hypothesis H3: lazy init of the per-function driver state.
+       * Touch the function metadata right away without launching it. */
       typedef int (*fn_attr)(int *, int, hipFunction_t);
       typedef int (*fn_occ)(int *, int *, hipFunction_t, size_t, int);
       fn_attr fa = (fn_attr)rx_sym("hipFuncGetAttribute");
@@ -1993,23 +1993,23 @@ RX_EXPORT int hipModuleLoadData(hipModule_t *m, const void *image)
   rx_log(r == RXE_OK ? 1 : 0, "hipModuleLoadData(0x%p) -> %d", (void *)image, r);
   if (magic && (unsigned char)magic[0] == 0x7f && magic[1] == 'E' && magic[2] == 'L' &&
       magic[3] == 'F') {
-    rx_log(1, "  образ — ELF (сырой код-объект)");
+    rx_log(1, "  image is ELF (raw code object)");
   }
   else {
-    rx_log(1, "  образ не ELF (первые байты: %02x %02x %02x %02x)", (unsigned char)magic[0],
+    rx_log(1, "  image is not ELF (first bytes: %02x %02x %02x %02x)", (unsigned char)magic[0],
            (unsigned char)magic[1], (unsigned char)magic[2], (unsigned char)magic[3]);
   }
   return r;
 }
 
 /* ------------------------------------------------------------------ DllMain
- * При выгрузке шима восстанавливаем исходные байты release(): иначе патч
- * остаётся в драйвере, а шлюз прыгает в уже освобождённый код шима — процесс
- * падает на выходе (наблюдалось: AV по execute после успешного рендера,
- * blender.crash.txt: Exception Address в шлюзе, модуля нет).
+ * On shim unload we restore the original bytes of release(). Otherwise the patch
+ * stays in the driver and the gateway jumps into already freed shim code, so the process
+ * crashes on exit (observed: AV on execute after a successful render,
+ * blender.crash.txt: exception address in the gateway, module gone).
  *
- * Только VirtualQuery/VirtualProtect/memcpy — никакого файлового ввода-вывода
- * под loader lock.
+ * Only VirtualQuery/VirtualProtect/memcpy - no file I/O
+ * under the loader lock.
  */
 BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID reserved)
 {

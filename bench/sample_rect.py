@@ -1,4 +1,4 @@
-"""Печать RGB-значений в прямоугольнике (диагностика дыры/патча).
+"""Print RGB values inside a rectangle (hole/patch diagnostics).
 
   sample_rect.py <in.png> <x> <y> <w> <h> [step]
 """

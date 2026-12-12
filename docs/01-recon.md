@@ -1,25 +1,25 @@
-# Разведка: что реально есть на этой машине
+# Recon: what is actually on this machine
 
-Дата снятия данных: 1 декабря 2026. Все числа ниже — вывод собственных пробников из
-`tools/probe/`, а не пересказ документации.
+Data captured on 1 December 2026. All numbers below come from our own probes in
+`tools/probe/`, not from a retelling of the documentation.
 
-## 1. Железо и драйвер
+## 1. Hardware and driver
 
-| Параметр | Значение |
+| Parameter | Value |
 |---|---|
 | GPU | **AMD Radeon RX 580 2048SP** (Polaris 20, `Ellesmere`, gfx803) |
 | VRAM | 8192 MiB (max single alloc 6745 MiB) |
-| CU / частота | 32 CU / 1284 MHz (в устройствах OpenCL) |
-| Драйвер | 31.0.21925.1001 (дата 2026-05-20) |
-| ОС | Windows 11 Pro build 26200 |
+| CU / clock | 32 CU / 1284 MHz (in OpenCL devices) |
+| Driver | 31.0.21925.1001 (date 2026-05-20) |
+| OS | Windows 11 Pro build 26200 |
 
-Комментарий: «2048SP» — это китайская OEM-версия RX 580 на 32 CU (по сути RX 570).
-Для нас важно одно: **gfx803**, то есть последнее поколение GCN, которое AMD выпилила из
-ROCm ещё в 4.5.
+Note: "2048SP" is the Chinese OEM version of the RX 580 with 32 CU (an RX 570 in effect).
+One thing matters for us: **gfx803**, the last GCN generation AMD cut from
+ROCm back in 4.5.
 
-## 2. OpenCL-стек (драйверный)
+## 2. OpenCL stack (driver)
 
-`clGetPlatformIDs` через `amdocl64.dll` из DriverStore:
+`clGetPlatformIDs` through `amdocl64.dll` from DriverStore:
 
 ```
 platform name     : AMD Accelerated Parallel Processing
@@ -33,40 +33,40 @@ clock             : 1284 MHz
 global mem        : 8192 MiB
 local mem         : 32 KiB (on-chip)
 max work-group    : 256
-fp64              : есть, FMA
+fp64              : yes, FMA
 SVM               : coarse + fine-buffer
-on-device queues  : да
-IL (SPIR-V)       : нет
-cl_khr_subgroups  : да
-cl_khr_fp16       : да
-cl_khr_mipmap_image, cl_khr_3d_image_writes, cl_khr_depth_images : да
-cl_amd_media_ops, cl_amd_vec3, cl_amd_printf, cl_amd_device_attribute_query : да
+on-device queues  : yes
+IL (SPIR-V)       : no
+cl_khr_subgroups  : yes
+cl_khr_fp16       : yes
+cl_khr_mipmap_image, cl_khr_3d_image_writes, cl_khr_depth_images : yes
+cl_amd_media_ops, cl_amd_vec3, cl_amd_printf, cl_amd_device_attribute_query : yes
 ```
 
-**Ключевые выводы:**
+**Key findings:**
 
-1. Компилятор ядер живой и работает по gfx803 прямо сейчас:
+1. The kernel compiler works and targets gfx803 right now:
    ```
    build ok in 51 ms
    0.512 ms/kernel  ->  1048.7 GFLOP/s (fp32, fma)
    ```
-   То есть 32 CU Polaris выдают ~1 TFLOP/s fp32 на простом FMA-цикле — порядок величины,
-   ожидаемый для RX 580 (пиковая ~6.2 TFLOP/s, мы меряли заведомо неоптимальное ядро).
-2. `cl_khr_subgroups` и `cl_khr_fp16` есть — это ровно те расширения, которых не хватало
-   OpenCL-бекенду Cycles в 2012–2016. Значит порог входа для OpenCL-пути ниже, чем тогда.
-3. **SPIR-V нет.** Значит ядра придётся компилировать из OpenCL C силами драйверного
-   компилятора (медленно, секунды-минуты на большой кернел), кэшировать бинарники и
-   раздавать их в поставке.
-4. **ICD-регистрация отсутствует**: ключа `HKLM\SOFTWARE\Khronos\OpenCL\Vendors` в реестре
-   нет, `amdocl64.dll` лежит только в `DriverStore` и в `System32` не скопирован. Поэтому
-   *обычные* приложения (включая Blender 2.93) GPU через OpenCL не увидят, пока ICD не
-   зарегистрирован. Мы грузим DLL напрямую по пути из DriverStore.
-   Для работы в штатном режиме нужно либо переустановить драйвер с компонентом OpenCL,
-   либо добавить ключ реестра (нужны права администратора) — см. `docs/06-build-windows.md`.
+   So 32 Polaris CU give ~1 TFLOP/s fp32 on a plain FMA loop, the order of magnitude
+   expected for an RX 580 (peak ~6.2 TFLOP/s; we measured a deliberately unoptimized kernel).
+2. `cl_khr_subgroups` and `cl_khr_fp16` are present, and these are exactly the extensions the
+   Cycles OpenCL backend lacked in 2012–2016. So the entry bar for the OpenCL path is lower than back then.
+3. **No SPIR-V.** So kernels have to be compiled from OpenCL C by the driver
+   compiler (slow, seconds to minutes for a big kernel), cached as binaries and
+   shipped in the package.
+4. **No ICD registration**: the `HKLM\SOFTWARE\Khronos\OpenCL\Vendors` key is not in the registry,
+   `amdocl64.dll` sits only in `DriverStore` and is not copied to `System32`. So
+   *ordinary* applications (Blender 2.93 included) will not see the GPU through OpenCL until the ICD is
+   registered. We load the DLL directly by path from DriverStore.
+   To run in the normal mode, either reinstall the driver with the OpenCL component
+   or add the registry key (admin rights needed). See `docs/06-build-windows.md`.
 
-## 3. HIP-стек (драйверный)
+## 3. HIP stack (driver)
 
-В `C:\Windows\System32\amdhip64.dll` лежит полноценный HIP-рантайм:
+`C:\Windows\System32\amdhip64.dll` holds a full HIP runtime:
 
 ```
 FileVersion : 10.0.3584.0
@@ -78,33 +78,33 @@ total mem            -> 8.00 GiB
 hipGetDeviceProperties -> hipSuccess
 ```
 
-**Ключевой вывод:** драйверный HIP 5.7 **видит** RX 580 и отдаёт её как обычное устройство.
-Официально «HIP на Windows не поддерживает Polaris», но фактически агент создаётся.
-Остаётся открытым вопрос, примет ли рантайм *код-объект*, собранный под gfx803 — это
-решающий эксперимент `tools/exp-gfx803/` (см. `docs/04-strategy.md`).
+**Key finding:** driver HIP 5.7 **sees** the RX 580 and exposes it as a normal device.
+Officially "HIP on Windows does not support Polaris", but in practice the agent is created.
+Open question: will the runtime accept a *code object* built for gfx803. That is
+the decisive experiment in `tools/exp-gfx803/` (see `docs/04-strategy.md`).
 
-HIP SDK (полный, с `hipcc`, `clang`, `rocm-device-libs`) на машине **не установлен**:
-каталога `C:\Program Files\AMD\ROCm` нет, `hipcc`/`rocminfo` не найдены. То есть
-`amdhip64.dll` приехал вместе с драйвером, а не с SDK.
+The full HIP SDK (with `hipcc`, `clang`, `rocm-device-libs`) is **not installed** on the machine:
+there is no `C:\Program Files\AMD\ROCm` directory, and `hipcc`/`rocminfo` are not found. So
+`amdhip64.dll` came with the driver, not with the SDK.
 
-## 4. Инструменты сборки
+## 4. Build tools
 
-| Компонент | Статус |
+| Component | Status |
 |---|---|
-| MSVC 14.52.37025 (VS в `D:\VisualStudio`) | есть |
-| Windows SDK 10.0.26100.0 | есть |
-| CMake 4.5.1 | скачан в `tools/toolchain/cmake-4.5.1-windows-x86_64` |
-| Ninja 1.13.2 | скачан в `tools/toolchain/ninja` |
-| git 2.56.1 + git-lfs 3.8.1 | есть |
-| Python 3.14.9 | есть (без pip) |
-| LLVM/Clang 17.0.6 (для gfx803) | скачан установщиком в `tools/toolchain/` |
-| clang, cmake, ninja в PATH | нет — используем локальные копии из `tools/toolchain` |
+| MSVC 14.52.37025 (VS in `D:\VisualStudio`) | present |
+| Windows SDK 10.0.26100.0 | present |
+| CMake 4.5.1 | downloaded into `tools/toolchain/cmake-4.5.1-windows-x86_64` |
+| Ninja 1.13.2 | downloaded into `tools/toolchain/ninja` |
+| git 2.56.1 + git-lfs 3.8.1 | present |
+| Python 3.14.9 | present (no pip) |
+| LLVM/Clang 17.0.6 (for gfx803) | downloaded by the installer into `tools/toolchain/` |
+| clang, cmake, ninja in PATH | no, we use local copies from `tools/toolchain` |
 
-## 5. Что это означает для проекта
+## 5. What this means for the project
 
-- Железо живое и считает: ~1 TFLOP/s fp32 на наивном FMA-ядре (заведомо не оптимум;
-  реальный потолок RX 580 по паспорту ~6 TFLOP/s). Реальную скорость Cycles мы узнаем
-  только после запуска бекенда — цифра нужна как точка отсчёта, а не как прогноз.
-- Оба потенциальных рантайма (OpenCL 2.0 и HIP 5.7) на машине присутствуют и видят карту.
-- Апстрим-путь закрыт на уровне софта, а не железа: гейт `compute capability >= 10` в
-  `device/hip/util.h`, отсутствие fatbin для gfx803 и отсутствие OpenCL-бекенда в Cycles 5.3.
+- The hardware is alive and computes: ~1 TFLOP/s fp32 on a naive FMA kernel (deliberately not optimal;
+  the real RX 580 ceiling per specs is ~6 TFLOP/s). We will learn the real Cycles speed
+  only after the backend runs. The number is a reference point, not a forecast.
+- Both candidate runtimes (OpenCL 2.0 and HIP 5.7) are on the machine and see the card.
+- The upstream path is closed at the software level, not the hardware level: the `compute capability >= 10` gate in
+  `device/hip/util.h`, no fatbin for gfx803, and no OpenCL backend in Cycles 5.3.

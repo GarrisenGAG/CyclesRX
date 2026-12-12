@@ -1,11 +1,11 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
-"""Серия запусков минимального репродьюсера (tools/cyclesrx/repro/repro_prefix.exe).
+"""Repeated runs of the minimal reproducer (tools/cyclesrx/repro/repro_prefix.exe).
 
-Один процесс занимает ~1.5 c, поэтому 40-60 запусков дают доверительный интервал
-±10-13 п.п. — заметно лучше, чем 8-16 полных рендеров Blender.
+One process takes ~1.5 s, so 40-60 runs give a confidence interval of
++-10-13 p.p., which is much better than 8-16 full Blender renders.
 
-Примеры:
+Examples:
   python tools/cyclesrx/repro_run.py --runs 40
   python tools/cyclesrx/repro_run.py --runs 40 --flags "--extra=20"
   python tools/cyclesrx/repro_run.py --runs 40 --flags "--extra=24"
@@ -38,7 +38,7 @@ def classify(rc):
 
 
 def wilson(k, n):
-    """95%-й интервал Уилсона для доли."""
+    """95% Wilson interval for a proportion."""
     if n == 0:
         return (0.0, 0.0)
     z = 1.96
@@ -52,14 +52,14 @@ def wilson(k, n):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--runs", type=int, default=40)
-    ap.add_argument("--flags", default="", help="доп. аргументы репродьюсера")
-    ap.add_argument("--env", action="append", default=[], help="ИМЯ=значение")
+    ap.add_argument("--flags", default="", help="extra reproducer arguments")
+    ap.add_argument("--env", action="append", default=[], help="NAME=value")
     ap.add_argument("--elf", default=ELF)
     ap.add_argument("--out", default="")
     args = ap.parse_args()
 
     if not os.path.exists(EXE):
-        print("нет %s — соберите tools/cyclesrx/repro/build_repro.bat" % EXE)
+        print("missing %s, build it with tools/cyclesrx/repro/build_repro.bat" % EXE)
         return 2
 
     env = dict(os.environ)
@@ -82,15 +82,15 @@ def main():
 
     ok = counts.get("ok", 0)
     lo, hi = wilson(ok, args.runs)
-    print("команда: %s" % " ".join(cmd))
+    print("command: %s" % " ".join(cmd))
     if args.env:
         print("env: %s" % " ".join(args.env))
-    print("итог: ok=%d из %d (%.0f%%), 95%% ДИ %.0f–%.0f%%" % (ok, args.runs,
+    print("total: ok=%d of %d (%.0f%%), 95%% CI %.0f-%.0f%%" % (ok, args.runs,
                                                               100.0 * ok / args.runs, lo, hi))
     for k, v in sorted(counts.items()):
         print("  %-14s %d" % (k, v))
     for i, k, tail in outputs[:6]:
-        print("  падение #%d (%s): %s" % (i, k, " | ".join(tail)))
+        print("  crash #%d (%s): %s" % (i, k, " | ".join(tail)))
     if args.out:
         with open(args.out, "w", encoding="utf-8") as f:
             json.dump({"cmd": cmd, "env": args.env, "runs": args.runs,

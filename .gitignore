@@ -1,4 +1,4 @@
-# скачанные архивы и распакованные деревья
+# downloaded archives and unpacked trees
 source/upstream/*.tar.*
 source/upstream/*.xz
 reference/upstream/*.tar.*
@@ -6,7 +6,7 @@ source/cycles-standalone-5.3.0/
 source/cycles-in-blender-5.3.0/
 reference/cycles-in-blender-2.93.18/
 
-# тулчейн и его загрузки
+# toolchain and its downloads
 tools/toolchain/*.exe
 tools/toolchain/*.zip
 tools/toolchain/*.tar.xz
@@ -15,7 +15,7 @@ tools/toolchain/ninja/
 tools/toolchain/llvm17/
 tools/third_party/
 
-# артефакты сборки пробников/экспериментов
+# build output of the probes and experiments
 tools/probe/*.exe
 tools/probe/*.obj
 tools/probe/*.lib
@@ -26,32 +26,32 @@ tools/probe/OpenCL.def
 tools/exp-gfx803/*.exe
 tools/exp-gfx803/*.obj
 
-# сборка
+# build output
 build/
 out/
 *.pdb
 *.ilk
 
-# мусор
+# junk
 .DS_Store
 Thumbs.db
 
-# рабочий клон Cycles (патчи храним в patches/)
+# Cycles work clone, the patches live in patches/
 work/cycles/
 
-# распакованные инсталляторы/дебы
+# unpacked installers and .deb files
 tools/toolchain/hip-sdk-extract/
 tools/toolchain/deb-x/
 tools/toolchain/*.exe
 tools/toolchain/*.deb
 
-# вендоренные исходники зависимостей
+# vendored dependency sources
 tools/third_party/llvm-src/
 tools/third_party/msvc-stl-1438/
 tools/third_party/hip-src/
 tools/third_party/clr-src/
 
-# сборка шима CyclesRX (сам amdhip64_6.dll коммитим — он нужен установщику)
+# CyclesRX shim build, the amdhip64_6.dll itself is committed because the installer needs it
 tools/cyclesrx/hip_shim/obj/
 tools/cyclesrx/hip_shim/*.lib
 tools/cyclesrx/hip_shim/*.exp
@@ -59,20 +59,20 @@ tools/cyclesrx/hip_shim/*.obj
 tools/cyclesrx/hip_shim/*.pdb
 
 
-# тестовая копия Blender с установленным CyclesRX (2 ГБ)
+# test copy of Blender with CyclesRX installed, 2 GB
 blender-test/
 
-# артефакты прогонов и проб (тяжёлые, воспроизводятся)
+# run and probe output, heavy and reproducible
 bench/**/*.png
 bench/*.png
 bench/*.blend
 bench/**/*.blend
 
-# питоновский кэш
+# python cache
 __pycache__/
 *.pyc
 
-# артефакты CI и собранные zip-комплекты (публикуются как релиз, не в git)
+# CI output and built zips, published as a release, not in git
 dist/
 dist/ci/
 dist/*.zip

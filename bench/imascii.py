@@ -15,7 +15,7 @@ b = load(sys.argv[-1])
 d = np.abs(a - b).mean(-1)
 h, w = d.shape
 by, bx = 24, 60
-print("ASCII карта |GPU-CPU| (каждый символ %dx%d px)" % (w // bx, h // by))
+print("ASCII map |GPU-CPU| (each char is %dx%d px)" % (w // bx, h // by))
 chars = " .:-=+*#%@"
 for i in range(by):
     row = ""

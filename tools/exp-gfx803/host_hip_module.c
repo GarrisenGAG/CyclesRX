@@ -1,16 +1,17 @@
 /*
- * host_hip_module.c — решающий эксперимент для стратегии «переиспользуем HIP-бекенд Cycles».
+ * host_hip_module.c - the decisive experiment for the "reuse the Cycles HIP backend" strategy.
  *
- * Гипотеза: HIP-рантайм из драйвера AMD (amdhip64.dll, версия 5.7, уже стоит в System32 и
- * видит RX 580 как gfx803) умеет грузить и исполнять заранее скомпилированный код-объект
- * gfx803, даже если официальный ROCm эти карты не поддерживает.
+ * Hypothesis: the HIP runtime from the AMD driver (amdhip64.dll, version 5.7, already present
+ * in System32 and seeing the RX 580 as gfx803) can load and execute a precompiled gfx803 code
+ * object, even though official ROCm does not support these cards.
  *
- * Если гипотеза верна — Cycles HIP-бекенд можно оживить для Polaris, не переписывая ядра
- * (нужен только компилятор, умеющий gfx803: LLVM <= 17, и выпиливание гейта «cc >= 10.1»).
- * Если нет — единственный путь — OpenCL-бекенд (как в Cycles 2.93).
+ * If the hypothesis holds, the Cycles HIP backend can be revived for Polaris without rewriting
+ * the kernels (only a compiler that knows gfx803 is needed: LLVM <= 17, plus removal of the
+ * "cc >= 10.1" gate).
+ * If it does not, the only path is the OpenCL backend (as in Cycles 2.93).
  *
- * Сборка: cl /O2 /Fe:host_hip_module.exe host_hip_module.c
- * Запуск: host_hip_module.exe <kernel.hsaco>
+ * Build: cl /O2 /Fe:host_hip_module.exe host_hip_module.c
+ * Run:   host_hip_module.exe <kernel.hsaco>
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -49,7 +50,7 @@ int main(int argc, char **argv)
 
     HMODULE h = LoadLibraryA("C:\\Windows\\System32\\amdhip64.dll");
     if (!h) {
-        printf("FAIL: amdhip64.dll не загрузился\n");
+        printf("FAIL: amdhip64.dll did not load\n");
         return 1;
     }
 
@@ -66,17 +67,17 @@ int main(int argc, char **argv)
     printf("symbols: init=%d load=%d func=%d malloc=%d memcpy=%d launch=%d sync=%d\n",
            !!pInit, !!pLoad, !!pFunc, !!pMalloc, !!pMemcpy, !!pLaunch, !!pSync);
     if (!pInit || !pLoad || !pFunc || !pMalloc || !pMemcpy || !pLaunch || !pSync) {
-        printf("FAIL: не все символы HIP-модуля найдены\n");
+        printf("FAIL: not all HIP module symbols were found\n");
         return 1;
     }
 
     int rc = pInit(0);
     printf("hipInit -> %s\n", err_name(rc));
 
-    /* читаем код-объект */
+    /* read the code object */
     FILE *f = fopen(argv[1], "rb");
     if (!f) {
-        printf("FAIL: не могу открыть %s\n", argv[1]);
+        printf("FAIL: cannot open %s\n", argv[1]);
         return 1;
     }
     fseek(f, 0, SEEK_END);
@@ -89,9 +90,9 @@ int main(int argc, char **argv)
 
     hipModule_t mod = NULL;
     rc = pLoad(&mod, blob);
-    printf("hipModuleLoadData -> %s (%d)  <-- ключевой тест\n", err_name(rc), rc);
+    printf("hipModuleLoadData -> %s (%d)  <-- the key test\n", err_name(rc), rc);
     if (rc != HIP_SUCCESS) {
-        printf("VERDICT: драйверный HIP-рантайм НЕ принимает gfx803 код-объект\n");
+        printf("VERDICT: the driver HIP runtime does NOT accept a gfx803 code object\n");
         return 3;
     }
 
@@ -102,7 +103,7 @@ int main(int argc, char **argv)
     if (rc != HIP_SUCCESS) return 3;
 
     if (strcmp(fn_name, "k") != 0) {
-        printf("VERDICT: модуль загружен, функция найдена (запуск не выполняем)\n");
+        printf("VERDICT: module loaded, function found (no launch performed)\n");
         return 0;
     }
 
@@ -127,12 +128,12 @@ int main(int argc, char **argv)
     float host = -1.0f;
     rc = pMemcpy(&host, d, sizeof(float), 2 /*DeviceToHost*/);
     printf("hipMemcpy back -> %s\n", err_name(rc));
-    printf("result = %f (ожидаем 42.0)\n", host);
+    printf("result = %f (expected 42.0)\n", host);
 
     if (host == 42.0f) {
-        printf("VERDICT: OK — драйвер исполняет gfx803 код-объекты, HIP-путь жизнеспособен\n");
+        printf("VERDICT: OK - the driver executes gfx803 code objects, the HIP path is viable\n");
         return 0;
     }
-    printf("VERDICT: код загрузился, но результат неверный — нужен разбор\n");
+    printf("VERDICT: the code loaded but the result is wrong, needs analysis\n");
     return 4;
 }

@@ -1,4 +1,4 @@
-"""Шум внутри тёмной области (с эрозией маски краёв).
+"""Noise inside a dark region (edge mask eroded first).
 
   img_noise2.py a.png [b.png ...]
 """
@@ -14,7 +14,7 @@ for p in paths:
     px = np.array(img.pixels[:], dtype=np.float32).reshape(h, w, 4)[:, :, :3]
     lum = 0.2126 * px[:, :, 0] + 0.7152 * px[:, :, 1] + 0.0722 * px[:, :, 2]
     m = lum < 0.12
-    # эрозия 5x5, чтобы убрать силуэт и внутренние края
+    # 5x5 erosion to drop the silhouette and the inner edges
     e = m.copy()
     for dy in range(-2, 3):
         for dx in range(-2, 3):
@@ -23,7 +23,7 @@ for p in paths:
     if vals.size == 0:
         print("NOISE2", p, "empty")
         continue
-    # локальная разница с медианой 3x3 как оценка шума
+    # noise estimate: local difference from the 3x3 median
     med = lum.copy()
     print("NOISE2 %-34s n=%6d mean=%.5f std=%.5f p1=%.5f p99=%.5f"
           % (p.split("/")[-1].split("\\")[-1], vals.size, float(vals.mean()),

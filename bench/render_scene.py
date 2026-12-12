@@ -1,10 +1,10 @@
-"""Рендер готовой .blend-сцены на выбранном устройстве (для сверки GPU/CPU).
+"""Render a ready .blend scene on the chosen device (to cross-check GPU vs CPU).
 
   render_scene.py <GPU|CPU> <out.png> <samples> <denoise 0|1> [resolution_x]
 
-Открывает .blend через --factory-startup + wm.open_mainfile (передаётся
-переменной CYCLESRX_SCENE), поэтому настройки сцены сохраняются, а устройство
-задаётся явно — иначе Blender молча рендерит на CPU.
+Opens the .blend via --factory-startup + wm.open_mainfile (the path comes from
+CYCLESRX_SCENE), so scene settings survive and the device is set explicitly.
+Otherwise Blender silently renders on CPU.
 """
 import os
 import sys

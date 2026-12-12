@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Приёмка COV4-ядра: поставить его в Blender, прогнать серию стабильности и
-# сравнение с CPU, при желании — вернуть прежнее ядро.
+# COV4 kernel acceptance: install it into Blender, run the stability series and
+# the CPU comparison, and optionally restore the previous kernel.
 #
-#   bash tools/cyclesrx/cov4_test.sh            # поставить + проверить
-#   bash tools/cyclesrx/cov4_test.sh --restore  # вернуть COV5-ядро
+#   bash tools/cyclesrx/cov4_test.sh            # install + verify
+#   bash tools/cyclesrx/cov4_test.sh --restore  # restore the COV5 kernel
 #
-# Ключевой факт (см. docs/11 §12): драйверный HIP 5.7 валится на код-объектах
-# COV5 у ядер с hidden-аргументами; COV4 того же ядра не валится.
+# Main point (see docs/11 §12): the driver HIP 5.7 crashes on COV5 code objects
+# for kernels with hidden arguments; COV4 of the same kernel does not crash.
 set -u
 cd "$(dirname "$0")/../.." || exit 1
 
@@ -18,21 +18,21 @@ COV5=build/tmp/kernel_gfx803_cov5_backup.zst
 
 if [ ! -f "$COV5" ] && [ -f "$TARGET" ]; then
   cp "$TARGET" "$COV5"
-  echo "сохранено текущее ядро: $COV5 ($(stat -c %s "$COV5") Б)"
+  echo "saved the current kernel: $COV5 ($(stat -c %s "$COV5") B)"
 fi
 
 if [ "${1:-}" = "--restore" ]; then
   if [ -f "$COV5" ]; then
     cp "$COV5" "$TARGET"
-    echo "возвращено прежнее ядро"
+    echo "restored the previous kernel"
   else
-    echo "нет $COV5"
+    echo "missing $COV5"
   fi
   exit 0
 fi
 
 if [ ! -f "$COV4" ]; then
-  echo "нет $COV4 — сначала соберите:"
+  echo "missing $COV4, build it first:"
   echo "  python tools/cyclesrx/make_cov4_sdk.py"
   echo "  set CYCLESRX_HIP_SDK=<...>\\build\\tmp\\rocm57_cov4"
   echo "  python tools/cyclesrx/build_kernel.py --blender \"$BLENDER\" \\"
@@ -40,14 +40,14 @@ if [ ! -f "$COV4" ]; then
   exit 2
 fi
 
-echo "=== ставлю COV4-ядро ($(stat -c %s "$COV4") Б) ==="
+echo "=== installing the COV4 kernel ($(stat -c %s "$COV4") B) ==="
 cp "$COV4" "$TARGET" || exit 3
 
 export CYCLESRX_HIP_LOG=0
 echo
-echo "=== серия стабильности (n=12; ожидание: ~12/12 против прежних 6/12) ==="
+echo "=== stability series (n=12; expected: ~12/12 vs the previous 6/12) ==="
 bash tools/cyclesrx/test_stability.sh 12 2>&1 | tail -3
 
 echo
-echo "=== паритет с CPU на сцене из 12 функций ==="
+echo "=== CPU parity on the 12-feature scene ==="
 bash tools/cyclesrx/verify_features_gpu.sh 6 2>&1 | tail -12

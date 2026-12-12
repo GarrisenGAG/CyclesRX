@@ -1,4 +1,4 @@
-"""Зависимость теневого бага от расстояния до света.
+"""How the shadow bug depends on the distance to the light.
 
   probe4.py <GPU|CPU> <out.png> <light_z>
 """

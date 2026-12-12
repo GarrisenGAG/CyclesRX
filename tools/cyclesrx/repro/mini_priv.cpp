@@ -1,12 +1,12 @@
-// Мини-ядро для проверки статической приватной памяти (COV4) на gfx803.
-// Та же форма аргументов, что у kernel_gpu_prefix_sum, чтобы использовать
-// существующий репродьюсер: (out, in, n).
+// Mini kernel to check static private memory (COV4) on gfx803.
+// Same argument shape as kernel_gpu_prefix_sum so that the existing reproducer
+// can be used: (out, in, n).
 //
-// Каждый поток заводит приватный массив 256 int (1 КБ) и считает его сумму.
-// Ожидаемое значение считается на CPU. Если драйвер не предоставляет
-// статическую приватную память (private_segment_fixed_size в метаданных COV4),
-// в out[] окажется мусор — это и есть проверка гипотезы «COV4 ломается из-за
-// приватной памяти».
+// Each thread allocates a private array of 256 int (1 KB) and sums it.
+// The expected value is computed on the CPU. If the driver does not provide
+// static private memory (private_segment_fixed_size in the COV4 metadata),
+// out[] will hold garbage, which is how we test the hypothesis that COV4
+// breaks because of private memory.
 #include <hip/hip_runtime.h>
 
 #ifndef PRIV_INTS
@@ -23,11 +23,11 @@ extern "C" __global__ void kernel_gpu_prefix_sum(int *out, int *in, int n)
   for (int i = 0; i < PRIV_INTS; i++) {
     s += buf[i];
   }
-  /* Пишем по потоку: нечётные потоки добавляют 1, чтобы проверить, что
-   * приватная память у каждого своя и не пересекается. */
+  /* Write per thread: odd threads add 1 to check that private memory is
+   * per-thread and does not overlap. */
   const int tid = (int)threadIdx.x;
-  /* Безусловная запись из каждого потока (гонка допустима — важно, что
-   * запись вообще случилась). */
+  /* Unconditional write from every thread (a race is acceptable, what matters
+   * is that the write happened at all). */
   out[0] = s;
   out[1] = tid;
   out[2] = PRIV_INTS;

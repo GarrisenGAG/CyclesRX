@@ -1,12 +1,12 @@
 @echo off
-rem Смоук-тест: рендер сцены Cycles standalone на HIP (gfx803).
-rem Использование: test-hip.bat [scene.xml] [samples]
+rem Smoke test: render a Cycles standalone scene on HIP (gfx803).
+rem Usage: test-hip.bat [scene.xml] [samples]
 setlocal
 call "%~dp0env.bat" || exit /b 1
 
 set "BIN=%CYCLES_BUILD_ROOT%\hip\bin\cycles.exe"
 if not exist "%BIN%" (
-  echo [test-hip] нет %BIN% — сначала work\build-hip.bat
+    echo [test-hip] no %BIN% - run work\build-hip.bat first
   exit /b 1
 )
 

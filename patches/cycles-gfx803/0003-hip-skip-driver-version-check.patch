@@ -6,9 +6,9 @@ index a48f8df..cea09ed 100644
  
    LOG_TRACE << "Detected HIP driver version: " << hip_driver_version;
  
-+  /* CyclesRX: драйверный HIP 5.x (amdhip64.dll из Adrenalin) официально считается
-+   * «слишком старым», но фактически компилирует и исполняет наши ядра gfx803.
-+   * В режиме CYCLESRX_GFX8=1 проверку версии пропускаем. */
++  /* CyclesRX: driver HIP 5.x (amdhip64.dll from Adrenalin) counts as
++   * "too old" officially, yet it still compiles and runs our gfx803 kernels.
++   * With CYCLESRX_GFX8=1 the version check is skipped. */
 +  if (getenv("CYCLESRX_GFX8") != nullptr) {
 +    LOG_TRACE << "CyclesRX: gfx803 mode, skipping HIP driver version check";
 +    return true;

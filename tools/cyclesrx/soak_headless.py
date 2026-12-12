@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
-"""CyclesRX: длинный соак без GUI (`blender -b --python soak_headless.py`).
+"""CyclesRX: long soak without a GUI (`blender -b --python soak_headless.py`).
 
-Один процесс Blender живёт `--duration` минут и каждые `--interval` минут
-рендерит кадр на HIP. Пишет CSV (время, private/working set, длительность
-рендера, результат) и в конце — дрейф памяти и счётчик пропущенных `release()`
-из `%TEMP%\\cyclesrx-hook.status`.
+One Blender process lives for `--duration` minutes and renders a frame on
+HIP every `--interval` minutes. It writes CSV rows (time, private/working
+set, render duration, result) and at the end prints the memory drift and
+how many `release()` calls the shim skipped, from `%TEMP%\\cyclesrx-hook.status`.
 
-Зачем: GUI-соак (`soak_gui.py`) требует рабочего WGL, а на этой машине
-контекст открывается с ошибками `WGL_ARB_extensions_string` и таймеры не
-крутятся. Долгая сессия проверяется в фоне: тот же путь Cycles/HIP, тот же
-шим, но без окна.
+Why: the GUI soak (`soak_gui.py`) needs a working WGL, and on this machine the
+context opens with `WGL_ARB_extensions_string` errors and timers do not run.
+We run the long session in the background instead: same Cycles/HIP path,
+same shim, no window.
 
   blender.exe -b --factory-startup --python soak_headless.py -- \
       --duration 480 --interval 5 --out C:\\...\\bench\\soak
@@ -34,8 +34,8 @@ def parse_args():
     import argparse
 
     p = argparse.ArgumentParser(prog="soak_headless.py")
-    p.add_argument("--duration", type=float, default=480.0, metavar="МИН")
-    p.add_argument("--interval", type=float, default=5.0, metavar="МИН")
+    p.add_argument("--duration", type=float, default=480.0, metavar="MIN")
+    p.add_argument("--interval", type=float, default=5.0, metavar="MIN")
     p.add_argument("--out", default=os.path.join(os.environ.get("TEMP", "."), "cyclesrx-soak"))
     p.add_argument("--samples", type=int, default=16)
     p.add_argument("--width", type=int, default=640)
@@ -48,7 +48,7 @@ ARGS = parse_args()
 try:
     import bpy
 except ImportError:
-    sys.stderr.write("soak_headless.py запускается внутри Blender\n")
+    sys.stderr.write("soak_headless.py must be run inside Blender\n")
     raise SystemExit(2)
 
 
@@ -67,7 +67,7 @@ class PROCESS_MEMORY_COUNTERS(ctypes.Structure):
 
 
 def memory():
-    """(private_bytes, working_set_bytes) текущего процесса."""
+    """Return (private_bytes, working_set_bytes) for this process."""
     try:
         k32 = ctypes.WinDLL("kernel32", use_last_error=True)
         psapi = ctypes.WinDLL("psapi", use_last_error=True)
@@ -86,7 +86,7 @@ def memory():
 
 
 def status_skipped():
-    """Сколько `release()` пропущено — из статуса шима."""
+    """Count of `release()` calls the shim skipped, from its status file."""
     path = os.path.join(os.environ.get("TEMP", ""), "cyclesrx-hook.status")
     try:
         with open(path, encoding="utf-8", errors="replace") as f:
@@ -99,7 +99,7 @@ def status_skipped():
 
 
 def configure():
-    """HIP + Cycles/GPU (или CPU при CYCLESRX_SOAK_CPU=1)."""
+    """Set up HIP + Cycles/GPU, or CPU when CYCLESRX_SOAK_CPU=1."""
     scene = bpy.context.scene
     if os.environ.get("CYCLESRX_SOAK_CPU") == "1":
         scene.render.engine = "CYCLES"
@@ -111,14 +111,14 @@ def configure():
         scene.render.resolution_y = ARGS.height
         scene.render.resolution_percentage = 100
         scene.render.image_settings.file_format = "PNG"
-        return "CPU (контрольный прогон)"
+        return "CPU (control run)"
 
     prefs = bpy.context.preferences.addons["cycles"].preferences
     prefs.compute_device_type = "HIP"
     prefs.get_devices()
     hip = [d for d in prefs.devices if d.type == "HIP"]
     if not hip:
-        raise RuntimeError("нет HIP-устройства в Cycles")
+        raise RuntimeError("no HIP device in Cycles")
     for dev in prefs.devices:
         dev.use = (dev.type == "HIP")
     scene = bpy.context.scene
@@ -139,8 +139,8 @@ def main():
     os.makedirs(out_dir, exist_ok=True)
     csv_path = os.path.join(out_dir, "soak_headless.csv")
     device = configure()
-    print("CYCLESRX_SOAK: старт: device=%s, %dx%d, %d spp, интервал %.1f мин, "
-          "длительность %.1f мин" % (device, ARGS.width, ARGS.height, ARGS.samples,
+    print("CYCLESRX_SOAK: start: device=%s, %dx%d, %d spp, interval %.1f min, "
+          "duration %.1f min" % (device, ARGS.width, ARGS.height, ARGS.samples,
                                      ARGS.interval, ARGS.duration))
     print("CYCLESRX_SOAK: CSV: %s" % csv_path)
     sys.stdout.flush()
@@ -166,7 +166,7 @@ def main():
                 result = "fail: " + str(ex).replace("\n", " ")[:200]
             took = time.monotonic() - t0
             if result == "ok" and (not os.path.isfile(png) or os.path.getsize(png) < 1024):
-                result = "fail: PNG не записан"
+                result = "fail: PNG not written"
             private, working = memory()
             row = [time.strftime("%H:%M:%S"), int(time.monotonic() - started),
                    private, working, round(took, 2), result]
@@ -177,7 +177,7 @@ def main():
                 ok += 1
             else:
                 fail += 1
-            print("CYCLESRX_SOAK: рендер %d: %s, %.1f c, private=%.1f МБ"
+            print("CYCLESRX_SOAK: render %d: %s, %.1f s, private=%.1f MB"
                   % (num, result, took, private / 1048576.0))
             sys.stdout.flush()
             left = ARGS.interval * 60.0 - took
@@ -191,15 +191,15 @@ def main():
         hours = (last[1] - base[1]) / 3600.0
         if hours > 0 and base[2] > 0:
             delta_mb = (last[2] - base[2]) / 1048576.0
-            drift = ("private %.1f -> %.1f МБ, дрейф %+.2f МБ (%+.2f МБ/ч)"
+            drift = ("private %.1f -> %.1f MB, drift %+.2f MB (%+.2f MB/h)"
                      % (base[2] / 1048576.0, last[2] / 1048576.0, delta_mb,
                         delta_mb / hours))
     skipped = None if os.environ.get("CYCLESRX_SOAK_CPU") == "1" else status_skipped()
-    print("CYCLESRX_SOAK: DONE рендеров=%d ok=%d fail=%d за %.1f мин" % (num, ok, fail, total_min))
+    print("CYCLESRX_SOAK: DONE renders=%d ok=%d fail=%d in %.1f min" % (num, ok, fail, total_min))
     if drift:
-        print("CYCLESRX_SOAK: память: " + drift)
+        print("CYCLESRX_SOAK: memory: " + drift)
     if skipped is not None:
-        print("CYCLESRX_SOAK: пропущено release(): %d" % skipped)
+        print("CYCLESRX_SOAK: skipped release(): %d" % skipped)
     print("CYCLESRX_SOAK: RESULT: DONE renders=%d ok=%d fail=%d skipped=%s"
           % (num, ok, fail, "-" if skipped is None else skipped))
     sys.stdout.flush()

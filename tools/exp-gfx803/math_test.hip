@@ -1,5 +1,5 @@
-// Тест OCML (device-libs) на gfx803: вызываем математику, которую использует Cycles.
-// Если такой модуль грузится, но при запуске роняет процесс — виноват код из device-libs.
+// OCML test (device libs) on gfx803: calls the math Cycles uses.
+// If such a module loads but takes the process down on launch, the device libs are to blame.
 
 #define __global__ __attribute__((global))
 #define __device__ __attribute__((device))

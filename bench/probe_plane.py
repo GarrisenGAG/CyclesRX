@@ -1,7 +1,7 @@
-"""Минимальная сцена-проба: плоскость + точечный свет + камера.
+"""Minimal probe scene: plane + point light + camera.
 
-Нужна, чтобы отличить «теневой луч бьёт сам себя в t≈0» (плоскость тоже
-почернеет) от «луч проходит сквозь объект» (плоскость останется светлой).
+Distinguishes "the shadow ray hits itself at t≈0" (the plane goes black too)
+from "the ray passes through the object" (the plane stays bright).
 """
 import sys
 

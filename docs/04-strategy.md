@@ -1,187 +1,187 @@
-# Стратегия: как оживить Cycles на gfx803
+# Strategy: how to bring Cycles to life on gfx803
 
-## 1. Эксперименты, которые уже проведены
+## 1. Experiments already run
 
-Все — на этой машине, код в `tools/`.
+All on this machine, code in `tools/`.
 
-| # | Эксперимент | Результат |
+| # | Experiment | Result |
 |---|---|---|
-| 1 | OpenCL: платформа, устройство, расширения | OK: `Ellesmere`, OpenCL 2.0 AMD-APP 3584.0, 32 CU, `cl_khr_subgroups`, `cl_khr_fp16`, SPIR-V нет |
-| 2 | OpenCL: компиляция и запуск ядра (FMA-цикл) | OK: сборка 51 мс, **1048.7 GFLOP/s** fp32 |
-| 3 | HIP: перечисление устройств драйверным рантаймом 5.7 | OK: 1 устройство, `AMD Radeon RX 580 2048SP`, 8 GiB |
-| 4 | **HIP: загрузка и исполнение gfx803 код-объекта** | **OK**: `hipModuleLoadData`/`GetFunction`/`LaunchKernel`/`Synchronize`/`Memcpy` → результат `42.0` |
-| 5 | Компиляция полного ядра Cycles 5.3 (`kernel/device/hip/kernel.cpp`) clang 17 под gfx803 | **Блокер**: device-компиляция тянет хостовый STL (`hip_fp16.h` → `<algorithm>` → MSVC STL). Нужен device-libc++/HIP-заголовки из полноценного SDK либо тонкий shim |
+| 1 | OpenCL: platform, device, extensions | OK: `Ellesmere`, OpenCL 2.0 AMD-APP 3584.0, 32 CU, `cl_khr_subgroups`, `cl_khr_fp16`, no SPIR-V |
+| 2 | OpenCL: compile and launch a kernel (FMA loop) | OK: build 51 ms, **1048.7 GFLOP/s** fp32 |
+| 3 | HIP: device enumeration by the 5.7 driver runtime | OK: 1 device, `AMD Radeon RX 580 2048SP`, 8 GiB |
+| 4 | **HIP: load and execute a gfx803 code object** | **OK**: `hipModuleLoadData`/`GetFunction`/`LaunchKernel`/`Synchronize`/`Memcpy` → result `42.0` |
+| 5 | Compiling the full Cycles 5.3 kernel (`kernel/device/hip/kernel.cpp`) with clang 17 for gfx803 | **Blocker**: device compilation pulls in the host STL (`hip_fp16.h` → `<algorithm>` → MSVC STL). Needs device libc++/HIP headers from a full SDK, or a thin shim |
 
-Эксперимент 4 — ключевой. Он означает, что **драйверный HIP-рантайм принимает код-объекты,
-собранные под gfx803 сторонним компилятором**, хотя AMD официально такие карты не
-поддерживает. Значит ядра Cycles (220 тыс. строк C++) можно не переписывать.
+Experiment 4 is the key one. It means **the driver HIP runtime accepts code objects
+built for gfx803 by a third-party compiler**, even though AMD does not officially support
+these cards. So the Cycles kernels (220k lines of C++) do not have to be rewritten.
 
-Эксперимент 5 показывает, где именно «болит»: не в ядрах, а в тулчейне. Компилятору нужны
-(а) корректные device-заголовки HIP вместо хостового STL и (б) device-libs (ocml/ockl) с
-функциями `sinf/cosf/powf/expf` и т.п., собранные под gfx803.
+Experiment 5 shows where it actually hurts: not in the kernels, in the toolchain. The compiler needs
+(a) correct HIP device headers instead of the host STL and (b) device-libs (ocml/ockl) with
+`sinf/cosf/powf/expf` and the like, built for gfx803.
 
-## 2. Варианты
+## 2. Options
 
-### A. HIP-мост (рекомендуется)
+### A. HIP bridge (recommended)
 
-Оставляем весь ядерный код Cycles. Меняем только слой устройства и тулчейн.
+Keep all Cycles kernel code. Change only the device layer and the toolchain.
 
 ```
-Cycles 5.3 (как есть)
-   └─ device/hip/  ← снять гейт cc>=10, разрешить JIT для gfx803
-        └─ clang/hipcc на LLVM ≤ 17 (gfx803) + device-libs под gfx803
-             └─ amdhip64.dll 5.7 из драйвера  ← УЖЕ РАБОТАЕТ (эксп. 4)
+Cycles 5.3 (as is)
+   └─ device/hip/  ← drop the cc>=10 gate, allow JIT for gfx803
+        └─ clang/hipcc on LLVM ≤ 17 (gfx803) + device-libs for gfx803
+             └─ amdhip64.dll 5.7 from the driver  ← ALREADY WORKS (exp. 4)
 ```
 
-Плюсы:
-- ~220 тыс. строк ядер не трогаем; диф в апстриме — десятки строк.
-- Ломается только один бекенд, остальные не затронуты.
-- Легко поддерживать: следуем за апстримом Cycles, патч маленький.
-- Тот же код потом пойдёт на Linux (там HIP-рантайм с патчами сообщества ещё живее).
+Pros:
+- ~220k lines of kernels untouched; the upstream diff is tens of lines.
+- Only one backend breaks, the others are unaffected.
+- Easy to maintain: we follow upstream Cycles, the patch is small.
+- The same code later goes to Linux (the community-patched HIP runtime there is even more alive).
 
-Минусы / риски:
-- Нужен свой тулчейн: LLVM 17 + device-libs, собранные под gfx803 (или HIP SDK 5.7.1,
-  где внутри LLVM 15/16 — тогда меньше сборки, но нужно проверить, что в его
-  `amdgcn/bitcode` есть gfx803-совместимые device-libs).
-- Точность математики `ocml` на gfx803 не гарантирована AMD — надо будет сравнить с CPU.
-- Драйвер может вести себя нестабильно (мы гоняем код по «неофициальному» пути);
-  нужен стресс-тест и TDR-настройки.
-- `WITH_HIPRT=OFF` (нет аппаратного RT), мега-кернел на GCN может быть медленным —
-  придётся тюнить размеры блоков/регистров под wave64.
+Cons / risks:
+- Needs its own toolchain: LLVM 17 + device-libs built for gfx803 (or HIP SDK 5.7.1,
+  which has LLVM 15/16 inside, so less building, but you have to check that its
+  `amdgcn/bitcode` has gfx803-compatible device-libs).
+- AMD does not guarantee `ocml` math accuracy on gfx803, so it has to be compared with the CPU.
+- The driver may behave unstable (we run code down an "unofficial" path);
+  needs a stress test and TDR settings.
+- `WITH_HIPRT=OFF` (no hardware RT), a megakernel on GCN may be slow,
+  so block/register sizes have to be tuned for wave64.
 
-Оценка (после появления тулчейна): 1–2 недели до первого изображения, 1–2 месяца до
-«пользоваться можно».
+Estimate (once the toolchain exists): 1-2 weeks to the first image, 1-2 months to
+"usable".
 
-### B. OpenCL-бекенд (порт из 2.93)
+### B. OpenCL backend (port from 2.93)
 
-Возвращаем OpenCL как полноценный бекенд: `device/opencl/*` из Cycles 2.93 адаптируем к
-новой архитектуре `Device`, ядра компилируем силами драйверного OpenCL-компилятора.
+Bring OpenCL back as a full backend: adapt `device/opencl/*` from Cycles 2.93 to the
+new `Device` architecture, compile the kernels with the driver's own OpenCL compiler.
 
-Плюсы:
-- Драйверный компилятор точно умеет gfx803 (эксп. 1–2), никакого ROCm не нужно.
-- Работает и на Windows, и на Linux (Mesa Clover/Rusticl или legacy amdgpu-pro).
+Pros:
+- The driver compiler definitely knows gfx803 (exp. 1-2), no ROCm needed.
+- Works on Windows and on Linux (Mesa Clover/Rusticl or legacy amdgpu-pro).
 
-Минусы:
-- **Ядра 5.3 — это C++**: 209 шаблонов, 302 класса/структуры, 80 перегрузок операторов
-  в `util/types_*`. OpenCL C 2.0 это не съест. Значит либо возвращать ядра к
-  C-совместимому подмножеству (месяцы работы и вечная поддержка форка), либо тащить
-  старые ядра 2.93 и терять все новые фичи.
-- Драйверный компилятор медленный (большой кернел — минуты), нужен кэш бинарников.
-- OpenCL-путь в апстриме мёртв с 2021 — мы останемся единственными, кто его поддерживает.
+Cons:
+- **The 5.3 kernels are C++**: 209 templates, 302 classes/structs, 80 operator overloads
+  in `util/types_*`. OpenCL C 2.0 will not swallow that. So either bring the kernels back to a
+  C-compatible subset (months of work and permanent fork maintenance) or drag in
+  the old 2.93 kernels and lose all new features.
+- The driver compiler is slow (a big kernel takes minutes), a binary cache is needed.
+- The OpenCL path in upstream has been dead since 2021, so we would be the only ones maintaining it.
 
-Оценка: 3–6 месяцев до рабочего состояния, высокий риск «утонуть».
+Estimate: 3-6 months to a working state, high risk of sinking.
 
-### C. Vulkan compute (на будущее)
+### C. Vulkan compute (future)
 
-Собрать ядра в SPIR-V (clspv/LLVM), написать бекенд на Vulkan. Единый путь для всех
-вендоров и старых карт. Но: нет subgroups-гарантий на GCN через Vulkan, огромный объём
-работы, отладка шейдеров. Оценка: 6–12 месяцев. Держим как направление, не как план.
+Build the kernels to SPIR-V (clspv/LLVM), write a Vulkan backend. One path for all
+vendors and old cards. But: no subgroup guarantees on GCN through Vulkan, a huge amount of
+work, shader debugging. Estimate: 6-12 months. We keep it as a direction, not as a plan.
 
-### D. «Работает сегодня» (не наш путь, но полезно знать)
+### D. "Works today" (not our path, but worth knowing)
 
-- **Blender 2.93 LTS + OpenCL** — последняя версия с OpenCL-бекендом. На этой машине
-  заработает после регистрации ICD (`amdocl64.dll` есть, ключа в реестре нет).
-- CPU-рендер + денойз OIDN — 8 потоков, медленно, но без сюрпризов.
+- **Blender 2.93 LTS + OpenCL**: the last version with an OpenCL backend. On this machine
+  it will work once the ICD is registered (`amdocl64.dll` is there, the registry key is not).
+- CPU render + OIDN denoise: 8 threads, slow but no surprises.
 
-## 3. Решение
+## 3. Decision
 
-**Основной путь — A (HIP-мост).** Он опирается на уже проверенный факт (эксп. 4) и
-минимизирует объём переписывания. **Резерв — B**, если тулчейн под gfx803 окажется
-непреодолимым (например, device-libs не соберутся или драйвер начнёт падать на сложных
-ядрах).
+**Main path is A (HIP bridge).** It rests on an already verified fact (exp. 4) and
+minimises rewriting. **Fallback is B**, if the gfx803 toolchain turns out
+impassable (say, device-libs will not build or the driver starts crashing on complex
+kernels).
 
-Порядок работ и критерии приёмки — `docs/05-roadmap.md`.
+Work order and acceptance criteria: `docs/05-roadmap.md`.
 
-## 4. Что считать «успехом»
+## 4. What counts as "success"
 
-1. `cycles` (standalone) с `--device HIP` рендерит тестовую сцену на RX 580 и результат
-   совпадает с CPU-рендером в пределах шума.
-2. Скорость ≥ 50 % от Blender 2.93 OpenCL на той же сцене (это планка «не хуже, чем
-   было 5 лет назад»), дальше — тюнинг.
-3. Патч к апстриму Cycles — маленький и поддерживаемый (гейт + arch + сборка).
-4. Воспроизводимая сборка: один скрипт ставит тулчейн, собирает Cycles и гоняет смоук-тест.
+1. `cycles` (standalone) with `--device HIP` renders a test scene on the RX 580 and the result
+   matches the CPU render within noise.
+2. Speed ≥ 50 % of Blender 2.93 OpenCL on the same scene (that is the bar of "no worse than
+   5 years ago"), then tuning.
+3. The patch to upstream Cycles is small and maintainable (gate + arch + build).
+4. Reproducible build: one script installs the toolchain, builds Cycles and runs a smoke test.
 
-## 5. Результаты P1 (1 декабря 2026, вторая половина дня)
+## 5. P1 results (December 1, 2026, second half of the day)
 
-Тулчейн собран и **проверен на реальном ядре Cycles**, без переписывания ядер:
+The toolchain is built and **verified on a real Cycles kernel**, with no kernel rewriting:
 
-| Шаг | Результат |
+| Step | Result |
 |---|---|
-| HIP SDK 5.7.1 для Windows (только ROCm-компоненты, без драйвера) | установлен, `clang 17.0.0` (AMD-сборка), device-libs в `amdgcn/bitcode` |
-| Компиляция `kernel/device/hip/kernel.cpp` под gfx803 | **OK**, 5.3 МБ код-объект, 3 мин 17 с |
-| Загрузка модуля драйверным HIP 5.7 | **OK** (`hipModuleLoadData`) |
-| Поиск точки входа `kernel_gpu_integrator_intersect_closest` | **OK** (`hipModuleGetFunction`) |
+| HIP SDK 5.7.1 for Windows (ROCm components only, no driver) | installed, `clang 17.0.0` (AMD build), device-libs in `amdgcn/bitcode` |
+| Compiling `kernel/device/hip/kernel.cpp` for gfx803 | **OK**, 5.3 MB code object, 3 min 17 s |
+| Loading the module with driver HIP 5.7 | **OK** (`hipModuleLoadData`) |
+| Finding the entry point `kernel_gpu_integrator_intersect_closest` | **OK** (`hipModuleGetFunction`) |
 
-### Два подводных камня и их решения
+### Two pitfalls and their fixes
 
-1. **MSVC STL 14.52 несовместим с clang 17.**
-   `yvals_core.h` требует «Clang 22 or newer» (`error STL1000`), а HIP SDK 5.7
-   собран под clang 17. Решение: подложить заголовки STL от **VS 17.8**
-   (`microsoft/STL`, тег `vs-2022-17.8`) через `-isystem`. Работает без правки
-   системного Visual Studio.
-2. **`hipcc --genco` в сборке AMD отсутствует** (это патч ROCm, которого нет в
-   Windows-сборке clang). Решение: своя обёртка `tools/toolchain/hipcc/hipcc.py`,
-   которая превращает вызов `hipcc ... --genco src -o out` в
+1. **MSVC STL 14.52 is incompatible with clang 17.**
+   `yvals_core.h` demands "Clang 22 or newer" (`error STL1000`), and HIP SDK 5.7
+   is built with clang 17. Fix: put the STL headers from **VS 17.8**
+   (`microsoft/STL`, tag `vs-2022-17.8`) in front through `-isystem`. Works without touching
+   the system Visual Studio.
+2. **`hipcc --genco` is missing from the AMD build** (it is a ROCm patch that the
+   Windows clang build does not have). Fix: our own wrapper `tools/toolchain/hipcc/hipcc.py`,
+   which turns a `hipcc ... --genco src -o out` call into
    `clang++ -x hip --rocm-path=... --cuda-device-only -O2 -isystem <oldstl> -c src -o out`.
-   Полученный clang-bundle драйверный рантайм принимает напрямую.
+   The resulting clang bundle is accepted by the driver runtime directly.
 
-Обёртка подключается к Cycles через `HIP_ROCCLR_HOME` (hipew ищет
-`$HIP_ROCCLR_HOME/bin/hipcc` и запускает его через perl) — системные файлы не трогаем.
+The wrapper is wired into Cycles through `HIP_ROCCLR_HOME` (hipew looks for
+`$HIP_ROCCLR_HOME/bin/hipcc` and runs it through perl), system files untouched.
 
-### Что это значит
+### What this means
 
-- Патч к апстриму — **одна функция** `hipSupportsDevice()` (см.
-  `patches/cycles-gfx803/0001-hip-allow-gfx8.patch`), под env-флагом.
-- Ядра Cycles на gfx803 собираются без единой правки исходников.
-- Остаётся собрать Cycles с этим тулчейном и отрендерить сцену (P2).
+- The upstream patch is **one function**, `hipSupportsDevice()` (see
+  `patches/cycles-gfx803/0001-hip-allow-gfx8.patch`), behind an env flag.
+- Cycles kernels build for gfx803 without a single source edit.
+- What remains is to build Cycles with this toolchain and render a scene (P2).
 
-## 6. Ещё два гейта на пути к рендеру (найдены при сборке)
+## 6. Two more gates on the way to a render (found during the build)
 
-1. **Имя рантайма.** Cycles 5.3 собран под HIP 6 и через hipew грузит
-   `amdhip64_6.dll`. Драйвер этой машины даёт `amdhip64.dll` (HIP 5.7).
-   Подменить DLL нельзя — hipew проверяет версию и падает.
-   Решение: опция сборки `CYCLESRX_HIP_SDK_5` (патч
-   `patches/cycles-gfx803/0002-cmake-hip-sdk-5-option.patch`), она определяет
-   `WITH_HIP_SDK_5` и включает слой `hipew5.h`.
-2. **Проверка версии драйвера.** `hipSupportsDriver()` требует на Windows
-   `>= 60241512` (Adrenalin 24.9.1), у нас 50731541. В режиме `CYCLESRX_GFX8=1`
-   проверка пропускается (патч `0003-hip-skip-driver-version-check.patch`).
+1. **Runtime name.** Cycles 5.3 is built against HIP 6 and loads
+   `amdhip64_6.dll` through hipew. The driver on this machine provides `amdhip64.dll` (HIP 5.7).
+   The DLL cannot be swapped: hipew checks the version and fails.
+   Fix: build option `CYCLESRX_HIP_SDK_5` (patch
+   `patches/cycles-gfx803/0002-cmake-hip-sdk-5-option.patch`), it defines
+   `WITH_HIP_SDK_5` and turns on the `hipew5.h` layer.
+2. **Driver version check.** `hipSupportsDriver()` requires `>= 60241512` (Adrenalin 24.9.1) on Windows,
+   ours is 50731541. In `CYCLESRX_GFX8=1` mode the check is skipped
+   (patch `0003-hip-skip-driver-version-check.patch`).
 
-После этих двух правок `cycles --list-devices` показывает:
+After these two changes `cycles --list-devices` shows:
 ```
 HIP       AMD Radeon RX 580 2048SP
 CPU       Intel Xeon CPU E5-2650 v2 @ 2.60GHz
 ```
 
-## 7. Первый рендер на RX 580 (2026-12-01, вечер)
+## 7. First render on the RX 580 (2026-12-01, evening)
 
-`build/hip/bin/cycles.exe` собран с `CYCLESRX_HIP_SDK_5=ON`, `CYCLESRX_GFX8=1`,
-`CYCLES_HIP_ADAPTIVE_COMPILE=1`. Ядро собралось через нашу обёртку hipcc
-(3м17с, кэш в `build/hip/bin/cache/kernels/`), загрузилось, рендер пошёл.
+`build/hip/bin/cycles.exe` was built with `CYCLESRX_HIP_SDK_5=ON`, `CYCLESRX_GFX8=1`,
+`CYCLES_HIP_ADAPTIVE_COMPILE=1`. The kernel built through our hipcc wrapper
+(3m17s, cache in `build/hip/bin/cache/kernels/`), loaded, and the render started.
 
-| Сцена | Результат |
+| Scene | Result |
 |---|---|
-| `scene_cube_surface.xml`, 64×64, 1 spp | ✅ рендер завершён |
-| `scene_monkey.xml` с плоским фоном, 160×120, 4 spp | ✅ рендер завершён, PNG записан |
-| `scene_cube_surface.xml` + `sky_texture` (hosek_wilkie), 160×100, 2 spp | ✅ рендер завершён, PNG записан |
-| `scene_cube_surface.xml` + `sky_texture` (preetham) | ❌ падение 0xC0000005 на `SHADE_BACKGROUND` (kernel=8) |
-| `scene_monkey.xml` со `sky_texture` (hosek_wilkie) | ❌ падение 0xC0000005 на `SHADE_BACKGROUND` (kernel=8), стабильно |
+| `scene_cube_surface.xml`, 64×64, 1 spp | ✅ render finished |
+| `scene_monkey.xml` with a flat background, 160×120, 4 spp | ✅ render finished, PNG written |
+| `scene_cube_surface.xml` + `sky_texture` (hosek_wilkie), 160×100, 2 spp | ✅ render finished, PNG written |
+| `scene_cube_surface.xml` + `sky_texture` (preetham) | ❌ crash 0xC0000005 in `SHADE_BACKGROUND` (kernel=8) |
+| `scene_monkey.xml` with `sky_texture` (hosek_wilkie) | ❌ crash 0xC0000005 in `SHADE_BACKGROUND` (kernel=8), repeatable |
 
-Итог: **базовый GPU-рендер работает** (геометрия, BVH, diffuse/glossy/glass, noise/checker,
-плоский и процедурный фон). Падения — на сочетании «процедурное небо + сложный шейдерный граф»,
-то есть похоже на мисскомпиляцию gfx803 в ветке sky/BSDF (или нехватку регистров/скретча).
-Это единственный известный блокер; всё остальное готово к отладке и тестам.
+Bottom line: **basic GPU rendering works** (geometry, BVH, diffuse/glossy/glass, noise/checker,
+flat and procedural background). The crashes are on the combination "procedural sky + complex shader graph",
+so it looks like a gfx803 miscompile in the sky/BSDF branch (or a register/scratch shortage).
+That is the only known blocker; everything else is ready for debugging and tests.
 
-Трассировка запусков (`CYCLESRX_TRACE_LAUNCH=1`, патч `0004`) показывает
-последовательность `0 → 2 → 19 → 8` и падение ровно на `8`.
+Launch tracing (`CYCLESRX_TRACE_LAUNCH=1`, patch `0004`) shows the
+sequence `0 → 2 → 19 → 8` and a crash exactly on `8`.
 
-Что уже исключено как причина:
-- устройство и загрузка модуля — работают (78 ядер загружены);
-- математика device-libs — проверена отдельным тестом (`sinf/expf/powf` → 2.378147, верно);
-- оптимизация — падение воспроизводится и на `-O1`, и с `-amdgpu-early-inline-all`;
-- прочие фичи сцены (стекло, noise texture, glossy, checker) — рендерятся, если
-  заменить небо на плоский фон.
+Ruled out as the cause:
+- device and module load work (78 kernels loaded);
+- device-libs math is verified by a separate test (`sinf/expf/powf` → 2.378147, correct);
+- optimisation: the crash reproduces on `-O1` and with `-amdgpu-early-inline-all`;
+- other scene features (glass, noise texture, glossy, checker) render if
+  the sky is replaced with a flat background.
 
-Вывод: баг локализован в пути `SHADE_BACKGROUND` для процедурного неба
-(Hosek-Wilkie). Дальше: свести сцену к минимальному `<sky_texture>` в
-`scene_cube_surface.xml` и смотреть, какая ветка кода роняет gfx803.
+Conclusion: the bug is localised in the `SHADE_BACKGROUND` path for a procedural sky
+(Hosek-Wilkie). Next: reduce the scene to a minimal `<sky_texture>` in
+`scene_cube_surface.xml` and see which code branch kills gfx803.

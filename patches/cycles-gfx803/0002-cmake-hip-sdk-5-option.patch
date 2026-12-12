@@ -6,8 +6,8 @@ index 7c0d9fd..c41d077 100644
     option(WITH_CYCLES_DEVICE_HIPRT "Enable Cycles AMD HIPRT support" OFF)
     mark_as_advanced(WITH_CYCLES_DEVICE_HIPRT)
  
-+  # CyclesRX: HIP SDK 5.x (clang 17, gfx803) использует amdhip64.dll вместо
-+  # amdhip64_6.dll. Включаем hipew5-совместимый слой, если попросили.
++  # CyclesRX: HIP SDK 5.x (clang 17, gfx803) uses amdhip64.dll instead of
++  # amdhip64_6.dll. Turns on the hipew5 compatible layer when asked.
 +  option(CYCLESRX_HIP_SDK_5 "Build against HIP SDK 5.x runtime (amdhip64.dll)" OFF)
 +  mark_as_advanced(CYCLESRX_HIP_SDK_5)
 +  if(CYCLESRX_HIP_SDK_5)

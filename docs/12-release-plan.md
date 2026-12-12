@@ -1,721 +1,735 @@
-# План доводки CyclesRX до релиза 1.0
+# Plan for finishing CyclesRX and shipping 1.0
 
-Это исторический документ: он писался по ходу работы и местами ссылается на
-`IMPLEMENTED.md` и `notes/journal.md`, которых в репозитории больше нет (это были
-рабочие заметки, а не документация).
+This is a historical document: it was written as the work went along and in places
+points at `IMPLEMENTED.md` and `notes/journal.md`, which no longer exist in the
+repository (they were working notes, not documentation).
 
-Документ превращает список из `docs/08 §9` в исполнимый план: по каждому пункту —
-причина, конкретные правки (файл:строка), проверка и критерий приёмки.
+The document turns the list in `docs/08 §9` into a plan you can execute: for every
+item, the reason, the concrete edits (file:line), the check and the acceptance
+criterion.
 
-Два пункта уже проверены экспериментально, а не предположены: З1 (пересборка
-standalone на HIP6 — работает, пиксели те же) и §3.2f (эмуляция `prefix_sum`
-падения не убирает — 9/24). Это учтено в оценках.
+Two items were checked experimentally instead of being assumed: Z1 (rebuilding
+standalone on HIP6 works, the pixels are identical) and §3.2f (emulating `prefix_sum`
+does not remove the crashes: 9/24). The estimates take that into account.
 
-Брейншторм «как решить без костылей» и эксперименты по обходу драйверного бага —
-`docs/plans/2026-12-08-gfx803-no-workarounds-design.md`.
+The brainstorm on solving this without hacks, along with the experiments around the
+driver bug, sits in `docs/plans/2026-12-08-gfx803-no-workarounds-design.md`.
 
-Целевая конфигурация релиза: Windows 10/11 x64, Blender 5.3.x, gfx803 (Polaris),
-одна карта, драйвер AMD 31.0.21925.1001 (`amdhip64.dll` 10.0.3584.0), HIP SDK 5.7.1.
-Всё, что выходит за эти рамки, — «работает с предупреждением» либо документированное
-ограничение.
+Target release configuration: Windows 10/11 x64, Blender 5.3.x, gfx803 (Polaris),
+one card, AMD driver 31.0.21925.1001 (`amdhip64.dll` 10.0.3584.0), HIP SDK 5.7.1.
+Anything outside that envelope either "works with a warning" or is a documented
+limitation.
 
 ---
 
-## 0. Критерии релиза (что должно быть верно на момент 1.0)
+## 0. Release criteria (what has to be true at 1.0)
 
-| # | Критерий | Как измеряется |
+| # | Criterion | How it is measured |
 |---|---|---|
-| R1 | 300/300 процессов рендера без падений | `test_stability.sh --json`, 3 сцены × 100 |
-| R2 | 8-часовая GUI-сессия без падений и TDR | `soak_gui.py`, ≥ 50 рендеров за сессию |
-| R3 | standalone `cycles.exe`: 100/100 без падений | `test-gpu-matrix.sh` в цикле |
-| R4 | Утечка от пропущенного `release()` измерена и ≤ 1 МБ/ч | `soak_leak.ps1`, счётчик шима |
-| R5 | Хук ставится на целевом драйвере; на чужом — предупреждение, а не тихий откат | `cyclesrx-hook.status` + установщик |
-| R6 | Ядро не ставится на несовпадающую версию Blender | установщик отказывает |
-| R7 | baking и light linking проверены на gfx803 | `verify_features.py` |
-| R8 | Ни один документ/README не утверждает «падает ~50 %» как текущее состояние | `grep` по репозиторию |
+| R1 | 300/300 render processes with no crashes | `test_stability.sh --json`, 3 scenes × 100 |
+| R2 | 8-hour GUI session with no crashes and no TDR | `soak_gui.py`, ≥ 50 renders per session |
+| R3 | standalone `cycles.exe`: 100/100 with no crashes | `test-gpu-matrix.sh` in a loop |
+| R4 | The leak from a skipped `release()` is measured and ≤ 1 MB/h | `soak_leak.ps1`, shim counter |
+| R5 | The hook installs on the target driver; on a foreign one it warns instead of quietly falling back | `cyclesrx-hook.status` + installer |
+| R6 | The kernel does not install onto a mismatched Blender version | the installer refuses |
+| R7 | baking and light linking checked on gfx803 | `verify_features.py` |
+| R8 | No document or README states "crashes ~50 %" as the current condition | `grep` across the repository |
 
 ---
 
-## 0.1. Костыль или решение — честная карта
+## 0.1. Hack or real fix: an honest map
 
-| Пункт | Корневая причина | Решается в корне? | Что делает план | Остаток |
+| Item | Root cause | Fixed at the root? | What the plan does | What is left |
 |---|---|---|---|---|
-| З1 standalone | наш выбор сборки: клиент собран как HIP5 | **да, полностью** | пересборка на HIP6-клиента (проверено: пиксели те же, падений нет) | сцена с image-текстурой — проверить |
-| З2 хук | баг закрытого драйвера AMD: `release()` по испорченному указателю | **нет** — исходников драйвера нет, gfx803 официально не поддержан, HIP 6/7 его код-объекты не исполняют | ставить хук по отпечатку (а не по смещению), громко сообщать о неудаче; проверено, что эмуляция ядра-триггера не помогает (9/24) | хук — единственный обход; его надёжность и есть главный риск |
-| З4 утечка | плата за обход: пропущенный `release()` | **нет, пока живёт хук** (эмуляция не спасает — проверено) | счётчик + замер, документированный предел МБ/ч | утечка неизбежна, её надо измерить и принять |
-| З3 подвисания | неизвестна, репро нет | **нет данных** | диагностический комплект и регламент | если это TDR — железо/драйвер, кодом не лечится |
-| З5 статистика | не дефект | — | измерение: 300 процессов + 8-часовой соак | — |
-| З6 baking / light linking | не проверялись | **да** (тесты; найденные баги — фиксы) | сцены + сравнение с CPU | — |
-| З6 HIP-RT | у Polaris нет RT-ядер | **физически невозможно** | документируем как ограничение | — |
-| З6 мульти-GPU | нет второй карты | **не проверить** | статус «не тестировалось» | нужен тестировщик с 2 картами |
-| З6 interop | не реализован | **да, но дорого** (2–4 недели) | измеряем латентность копирования, оставляем как есть | решение отложено осознанно, не «невозможно» |
-| З7 версия Blender | Cycles грузит fatbin по имени, без проверки версии | **да** | метаданные + отказ установщика; полное решение — сборка ядра при установке с бандл-тулчейном | без тулчейна у пользователя — таблица версий |
-| З8 мелочи | — | **да** | вывод эмуляции из поставки, окна для Esc, синхронизация docs | — |
+| Z1 standalone | our build choice: the client is built as a HIP5 client | **yes, completely** | rebuild against the HIP6 client (verified: same pixels, no crashes) | a scene with an image texture, still to check |
+| Z2 hook | bug in AMD's closed driver: `release()` on a corrupted pointer | **no** (no driver source, gfx803 is not officially supported, HIP 6/7 do not execute its code objects) | install the hook by fingerprint rather than by offset, report failure loudly; verified that emulating the trigger kernel does not help (9/24) | the hook is the only workaround; its reliability is the main risk |
+| Z4 leak | the price of the workaround: a skipped `release()` | **no, as long as the hook lives** (emulation does not save us, verified) | a counter plus a measurement, a documented MB/h ceiling | the leak is unavoidable, it has to be measured and accepted |
+| Z3 hangs | unknown, no repro | **no data** | a diagnostic kit and a triage procedure | if this is TDR, it is hardware/driver and code will not fix it |
+| Z5 statistics | not a defect | none | measurement: 300 processes plus an 8-hour soak | none |
+| Z6 baking / light linking | never checked | **yes** (tests; bugs found become fixes) | scenes plus a comparison against CPU | none |
+| Z6 HIP-RT | Polaris has no RT cores | **physically impossible** | document it as a limitation | none |
+| Z6 multi-GPU | no second card | **cannot check** | status "not tested" | needs a tester with 2 cards |
+| Z6 interop | not implemented | **yes, but expensive** (2–4 weeks) | measure the copy latency, leave it as is | the decision is deliberately deferred, not "impossible" |
+| Z7 Blender version | Cycles loads the fatbin by name, with no version check | **yes** | metadata plus installer refusal; the full fix is building the kernel at install time with a bundled toolchain | without a toolchain on the user's machine, a version table |
+| Z8 odds and ends | none | **yes** | drop the emulation from the package, windows for Esc, docs sync | none |
 
-Итог: **в корне решаются З1, З5, З7, З8 и решаемая часть З6.** З2 и З4 — чужой
-закрытый код: полноценного решения не существует, достижим только обход, и его
-надо сделать версионно-независимым и видимым пользователю; эмуляция, которая
-могла бы убрать хук, проверена и не работает. З3 — нет репро, пока это не задача,
-а диагностика.
+Bottom line: **Z1, Z5, Z7, Z8 and the solvable part of Z6 get fixed at the root.** Z2
+and Z4 are someone else's closed code: no full fix exists, only a workaround, and it
+has to be made version-independent and visible to the user. The emulation that could
+have removed the hook was tested and does not work. Z3 has no repro, so for now it is
+diagnostics rather than a task.
 
 ---
 
-## 0.2. Статус выполнения (9 декабря 2026)
+## 0.2. Execution status (9 December 2026)
 
-| Пункт | Статус | Чем подтверждено |
+| Item | Status | Confirmed by |
 |---|---|---|
-| З1 standalone | **сделано** | `build-hip.bat` собирает HIP6-клиента и кладёт шим рядом; **100/100 запусков** `scene_monkey_flat` 160×100×8, все — с первой попытки (без ретраев); в журнале `хук release(): найден по отпечатку +0x3A8D60` |
-| З2 хук | **сделано** | поиск по 48-байтному отпечатку (уникален в `.text`), статус-файл, предупреждение в установщике, `hook_probe` не нужен — скан встроен; 12/12 чистовых запусков (rc=0); негативный тест с испорченным отпечатком → `installed=0 match=missing` и падение (значит хук действительно работает) |
-| З4 утечка | **замерена и объяснена** | 8 ч: private 2323→2702 МБ (+378 МБ, **+44 МБ/ч**), 3072 пропуска ≈ 123 КБ/пропуск; контроль на CPU — **0 МБ/ч** (рост даёт пропуск `release()`, не Blender). Практический предел записан в README. 12.12 — место утечки локализовано, см. абзац ниже |
-| З5 статистика | **серия закрыта** | `test_stability.sh 300 --json`: **ok=300, crash=0, fail=0, exit_bad=0**, 1657 с; 8-часовой соак: **96/96 рендеров, 0 падений**, 480 мин |
-| З6 покрытие | **готово** | `--only-bake`: diff **0.0000** (GPU = CPU побитово); `--only-light-linking`: mean 0.0027, max 0.11 по краям, куб освещён 0.64, сфера 0.0002 — OK; `--only-shadow`: diff 0.0000; `--only-procedural`: wave/voronoi/magic/brick/checker/noise, mean 3e-6. По пути найден баг теста: без `view_layer.update()` GPU-рендер брал устаревший дескриптор сцены (mean 0.096) |
-| З7 версия ядра | **сделано и прогнано** | `build_kernel.py` пишет мету (`blender_version=5.3`), установщик: 5.3 → ok, 5.3.1 → предупреждение, 5.4 → отказ (проверено `-DryRun`); end-to-end установка прошла, `hook=on` в манифесте |
-| З8 мелочи | **сделано** | `EMU_PREFIX` убран из сборки; `viewport_check.py`: splash закрывается (проверено 11.12 — `splash=0`, 5 попыток Esc долетели), вьюпорт Rendered на GPU подтверждён, куб освещён верно; docs синхронизированы |
-| Тени на плоских гранях | **исправлено 11 декабря** | причина — нестабильный `bool` внешней `bvh_intersect` в непрозрачном теневом пути; лечение — патчи `0006` (смещение теневого луча для плоских треугольников) и `0007` (всегда инлайновый transparent-путь). GPU vs CPU: куб 0, плоскость/сфера ≤ 6 пикселей на 1/255; два прогона совпадают побитово. Подробности — `docs/08 §9` |
-| З3 TDR | **сделано** | `diag/collect_gpu_hang.ps1` (журналы 4101/141/117, драйвер, TDR-реестр, дампы, логи, `.blend` → zip) |
-| После 1.0 (12.12) | **interop, CI, cryptomatte, OCIO** | §13: проверка HIP-GL interop (`interop_probe.py`), CI-джоба ядра (`tools/cyclesrx/ci/`), новая проверка `--only-cryptomatte`, OCIO view transform в standalone (патч `0009`) |
+| Z1 standalone | **done** | `build-hip.bat` builds the HIP6 client and puts the shim next to it; **100/100 runs** of `scene_monkey_flat` 160×100×8, all on the first attempt (no retries); the log says `release() hook: found by fingerprint +0x3A8D60` |
+| Z2 hook | **done** | search by a 48-byte fingerprint (unique in `.text`), status file, installer warning, `hook_probe` not needed because the scan is built in; 12/12 clean runs (rc=0); a negative test with a corrupted fingerprint gives `installed=0 match=missing` and a crash (so the hook really does work) |
+| Z4 leak | **measured and explained** | 8 h: private 2323→2702 MB (+378 MB, **+44 MB/h**), 3072 skips ≈ 123 KB per skip; the CPU control run gives **0 MB/h** (the growth comes from the skipped `release()`, not from Blender). The practical ceiling is in the README. On 12.12 the leak site was localized, see the paragraph below |
+| Z5 statistics | **series closed** | `test_stability.sh 300 --json`: **ok=300, crash=0, fail=0, exit_bad=0**, 1657 s; 8-hour soak: **96/96 renders, 0 crashes**, 480 min |
+| Z6 coverage | **ready** | `--only-bake`: diff **0.0000** (GPU equals CPU bit for bit); `--only-light-linking`: mean 0.0027, max 0.11 at the edges, cube lit at 0.64, sphere 0.0002, OK; `--only-shadow`: diff 0.0000; `--only-procedural`: wave/voronoi/magic/brick/checker/noise, mean 3e-6. Along the way a test bug turned up: without `view_layer.update()` the GPU render took a stale scene descriptor (mean 0.096) |
+| Z7 kernel version | **done and exercised** | `build_kernel.py` writes the metadata (`blender_version=5.3`), the installer maps 5.3 → ok, 5.3.1 → warning, 5.4 → refusal (checked with `-DryRun`); the end-to-end install went through with `hook=on` in the manifest |
+| Z8 odds and ends | **done** | `EMU_PREFIX` removed from the build; `viewport_check.py`: the splash closes (checked 11.12, `splash=0`, 5 Esc attempts got through), the Rendered viewport on GPU confirmed, the cube lit correctly; docs synchronized |
+| Shadows on flat faces | **fixed 11 December** | cause: an unstable `bool` return from the external `bvh_intersect` in the opaque shadow path; the cure: patches `0006` (shadow ray offset for flat triangles) and `0007` (always the inline transparent path). GPU vs CPU: cube 0, plane/sphere ≤ 6 pixels at 1/255; two runs match bit for bit. Details in `docs/08 §9` |
+| Z3 TDR | **done** | `diag/collect_gpu_hang.ps1` (event logs 4101/141/117, driver, TDR registry, dumps, logs, `.blend` → zip) |
+| After 1.0 (12.12) | **interop, CI, cryptomatte, OCIO** | §13: HIP-GL interop check (`interop_probe.py`), the kernel CI job (`tools/cyclesrx/ci/`), a new `--only-cryptomatte` check, OCIO view transform in standalone (patch `0009`) |
 
-**З4, диагностика 12 декабря (шим, без патча драйвера).** В шим добавлен режим
-`CYCLESRX_HIP_HOOK_DIAG=1`: шлюз `release()` сохраняет регистры вызывающего
-(скретч `r11`), обработчик печатает стек с модульными смещениями, регистры и
-массив детей. Что видно в журнале `%TEMP%\cyclesrx-hip.log`:
+**Z4, diagnostics on 12 December (shim only, no driver patch).** The shim gained a
+`CYCLESRX_HIP_HOOK_DIAG=1` mode: the `release()` gateway saves the caller's registers
+(`r11` scratch), the handler prints the stack with module-relative offsets, the
+registers and the child array. What the `%TEMP%\cyclesrx-hip.log` log shows:
 
-* `release()` зовут из деструктора `amdhip64+0x3BED90` — это цикл
-  `mov rcx,[r14+rax*8]; test rcx,rcx; call release`, то есть обход **массива
-  детей** объекта (`r14` = база массива, `r14+0x0` — первый ребёнок);
-* в массиве всегда порчен **`slot[0]`**: `0x<hi32>00000000` (напр. `0x14600000000`),
-  при этом `slot[1]` — валидный ребёнок того же объекта (vtable `amdhip64+0x87D0F0`,
-  refcount 2–3), `slot[2] = 0`. Значит у указателя **уничтожена младшая половина**,
-  и восстановить объект по адресу нельзя;
-* порча одинакова на разных потоках и всегда в слоте 0 — это не гонка, а
-  запись 32-битного нуля в младшую половину 64-битного поля.
+* `release()` is called from the `amdhip64+0x3BED90` destructor, which is the loop
+  `mov rcx,[r14+rax*8]; test rcx,rcx; call release`, in other words a walk of the
+  object's **child array** (`r14` is the array base, `r14+0x0` the first child);
+* in that array **`slot[0]`** is always corrupted: `0x<hi32>00000000` (for example
+  `0x14600000000`), while `slot[1]` is a valid child of the same object (vtable
+  `amdhip64+0x87D0F0`, refcount 2–3) and `slot[2] = 0`. So the pointer has **lost its
+  low half**, and the object cannot be rebuilt from the address;
+* the corruption looks the same on different threads and always lands in slot 0, so
+  it is not a race but a 32-bit zero written into the low half of a 64-bit field.
 
-Пути закрыть утечку **без патча драйвера**:
+Ways to close the leak **without a driver patch**:
 
-1. **Найти ребёнка по типу соседа** — просканировать окно 4 ГБ на объекты с
-   vtable соседа и refcount 1 и освободить единственного кандидата; риск —
-   освободить чужой объект, поэтому только при единственном совпадении.
-2. **COV4-путь** (`Invalid value in HIP queue enqueue` — отдельный дефект):
-   по журналу COV4 убирал падения; если порча связана с динамическим стеком,
-   COV4 убирает и её, вместе с хуком и утечкой.
+1. **Find the child by the neighbour's type**: scan a 4 GB window for objects with
+   the neighbour's vtable and refcount 1, then free the only candidate; the risk is
+   freeing somebody else's object, so only when exactly one match exists.
+2. **The COV4 path** (`Invalid value in HIP queue enqueue`, a separate defect): by
+   the log COV4 removed the crashes; if the corruption is tied to the dynamic stack,
+   COV4 removes it as well, together with the hook and the leak.
 
-**Проверка по дизассемблеру (12.12, `llvm-objdump -d amdhip64.dll`).** Кадры из
-диагностики указывают ровно на два цикла в `amdhip64+0x3BED60` и `+0x3BED90`:
+**Disassembler check (12.12, `llvm-objdump -d amdhip64.dll`).** The frames from the
+diagnostics point at exactly two loops, at `amdhip64+0x3BED60` and `+0x3BED90`:
 
 ```asm
 1803bed60:  movl  %ebx, %eax
-1803bed62:  movq  (%r14,%rax,8), %rcx     ; ребёнок = array[i]
+1803bed62:  movq  (%r14,%rax,8), %rcx     ; child = array[i]
 1803bed66:  testq %rcx, %rcx
 1803bed69:  je    1803bed70
-1803bed6b:  callq 1803a8d60               ; release(ребёнок)
+1803bed6b:  callq 1803a8d60               ; release(child)
 1803bed70:  movq  (%rsi), %rax
 1803bed73:  incl  %ebx
-1803bed75:  cmpl  0x40(%rax), %ebx        ; первая граница — [obj+0x40]
+1803bed75:  cmpl  0x40(%rax), %ebx        ; first bound: [obj+0x40]
 1803bed78:  jb    1803bed60
 ...
 1803bed90:  movl  %ebx, %eax
-1803bed92:  movq  (%r14,%rax,8), %rcx     ; второй массив детей
+1803bed92:  movq  (%r14,%rax,8), %rcx     ; second child array
 1803bed96:  testq %rcx, %rcx
 1803bed99:  je    1803beda0
-1803bed9b:  callq 1803a8d60               ; release(ребёнок)
+1803bed9b:  callq 1803a8d60               ; release(child)
 1803beda0:  ...
-1803beda5:  cmpl  0x44(%rax), %ebx        ; вторая граница — [obj+0x44]
+1803beda5:  cmpl  0x44(%rax), %ebx        ; second bound: [obj+0x44]
 1803beda8:  jb    1803bed90
 ```
 
-`release()` зовут два обхода массивов детей (границы `[obj+0x40]` и
-`[obj+0x44]`), и нулевые слоты пропускаются (`test`/`je`). Порченный `slot[0]`
-под этот пропуск не попадает как раз потому, что он не ноль: старшая половина
-содержит базу кучи процесса (в разных запусках это `0x146`, `0x1AE`, `0x1C3`,
-`0x23E`, то есть разные регионы кучи, а не остаток адреса), младшая обнулена
-32-битной записью. Восстановить объект по адресу поэтому нельзя, смещение
-внутри кучи потеряно.
+`release()` runs two child-array walks (bounds `[obj+0x40]` and `[obj+0x44]`), and
+zero slots are skipped (`test`/`je`). The corrupted `slot[0]` dodges that skip
+precisely because it is not zero: the high half holds the process heap base (`0x146`,
+`0x1AE`, `0x1C3`, `0x23E` in different runs, so different heap regions rather than
+leftover address bits) and the low half was zeroed by a 32-bit write. That is why the
+object cannot be rebuilt from the address: its offset inside the heap is gone.
 
-Путь B проверили и отклонили. Он реализован в шиме
-(`CYCLESRX_HIP_LEAK_FIX=1`, по умолчанию выключен): при пропуске берётся
-валидный сосед `slot[1]`, его vtable, и в арене кучи ищется объект с той же
-vtable и `refcount == 1`. На прогоне нашлось 121–123 кандидата, ничего
-однозначного. Уточнение «кандидат ссылается на контейнер или массив» не
-помогло: у самого соседа такой ссылки нет, объекты этого класса на родителя не
-указывают. Освобождать нечего, память не возвращается, счётчик `recovered`
-остаётся нулевым. Остаются структурный путь (COV4) или патч драйвера; поиск по
-типу соседа больше не рассматриваем.
+Path B was tried and rejected. It is implemented in the shim
+(`CYCLESRX_HIP_LEAK_FIX=1`, off by default): on a skip it takes the valid neighbour
+`slot[1]`, reads its vtable, and searches the heap arena for an object with the same
+vtable and `refcount == 1`. A run found 121–123 candidates, nothing unambiguous.
+Narrowing it to "the candidate references the container or the array" did not help:
+the neighbour itself has no such reference, and objects of this class do not point at
+their parent. There is nothing to free, the memory never comes back, and the
+`recovered` counter stays at zero. That leaves the structural path (COV4) or a driver
+patch; searching by the neighbour's type is off the table.
 
-Отдельно найден и исправлен дефект, которого не было в списке: **процесс падал на
-выходе после успешного рендера** (AV по execute в шлюзе; старый шим тоже). Причина —
-hipew освобождает шим раньше, чем драйвер доигрывает teardown. Лечение: PIN модуля
-+ восстановление байтов `release()` при выгрузке. Серия 12/12 — код возврата 0,
-раньше каждая загрузка была rc=139. Именно поэтому в `test_stability.sh` добавлен
-счётчик `exit_bad`: прежние «24/24» считались по строке в логе и не видели этого.
+Separately, a defect that was not on the list turned up and got fixed: **the process
+crashed on exit after a successful render** (an AV on execute inside the gateway; the
+old shim did it too). The cause is that hipew frees the shim before the driver
+finishes teardown. The fix: PIN the module and restore the `release()` bytes on
+unload. The series came out 12/12 with return code 0, where every load used to be
+rc=139. That is exactly why `test_stability.sh` grew the `exit_bad` counter: the old
+"24/24" was counted from a line in the log and never saw this.
 
 ---
 
-## 1. Сводка задач
+## 1. Task summary
 
-| ID | Задача | Приоритет | Оценка | Зависит от |
+| ID | Task | Priority | Estimate | Depends on |
 |---|---|---|---|---|
-| З1 | Standalone: пересборка на HIP6-клиента + тот же шим рядом | P0 | 1–2 ч | — |
-| З2 | Хук `release()`: поиск по сигнатуре + явный статус + предупреждение | P0 | 6–8 ч | — |
-| З5 | Статистика релиза: 300 процессов + GUI-соак | P0 | 2 ч кода + 1,5 ч прогон + ночь соака | З1, З2 |
-| З4 | Утечка от пропущенного `release()`: счётчик + замер | P1 | 2 ч + 12 ч прогон | З2 |
-| З7 | Привязка ядра к версии Blender (метаданные + проверка + `-Rebuild`) | P1 | 6–8 ч | — |
-| З6 | Покрытие: baking, light linking; остальное — в ограничения | P1 | 5–7 ч | З2 |
-| З8 | Мелочи: вывод `EMU_PREFIX` из поставки, splash в `viewport_check.py`, docs, чистка | P1 | 6–8 ч | З2 |
-| З3 | Подвисания/TDR: диагностический комплект и регламент | P2 | 3 ч + ожидание репро | — |
+| Z1 | Standalone: rebuild against the HIP6 client, with the same shim next to it | P0 | 1–2 h | none |
+| Z2 | `release()` hook: signature search + explicit status + warning | P0 | 6–8 h | none |
+| Z5 | Release statistics: 300 processes + GUI soak | P0 | 2 h of code + 1.5 h run + overnight soak | Z1, Z2 |
+| Z4 | Leak from a skipped `release()`: counter + measurement | P1 | 2 h + 12 h run | Z2 |
+| Z7 | Pinning the kernel to the Blender version (metadata + check + `-Rebuild`) | P1 | 6–8 h | none |
+| Z6 | Coverage: baking, light linking; everything else goes into limitations | P1 | 5–7 h | Z2 |
+| Z8 | Odds and ends: drop `EMU_PREFIX` from the package, splash in `viewport_check.py`, docs, cleanup | P1 | 6–8 h | Z2 |
+| Z3 | Hangs/TDR: diagnostic kit and procedure | P2 | 3 h + waiting for a repro | none |
 
-Итого ≈ 32–42 ч чистой работы + два ночных прогона. Календарно — 5–6 рабочих дней,
-если длинные прогоны запускать параллельно с разработкой.
+Total ≈ 32–42 h of clean work plus two overnight runs. On the calendar, 5–6 working
+days if the long runs go in parallel with development.
 
 ---
 
-## 2. З1. Standalone `cycles.exe`: перевести клиент на HIP6 и отдать тот же шим
+## 2. Z1. Standalone `cycles.exe`: move the client to HIP6 and ship the same shim
 
-**Это проверено, а не предположено (8 декабря 2026).** Отдельный шим под
-HIP5-клиента и второй режим сборки не нужны: достаточно пересобрать standalone
-как HIP6-клиента — ровно так, как собран Cycles в Blender.
+**This one is checked, not assumed (8 December 2026).** Neither a separate shim for
+the HIP5 client nor a second build mode is needed: rebuild standalone as a HIP6
+client, exactly the way Cycles is built inside Blender, and that is enough.
 
-### 2.1. Почему нельзя просто положить шим к текущей сборке
+### 2.1. Why the shim cannot simply be dropped next to the current build
 
-1. **Рекурсия.** `hipew` в standalone собран с `WITH_HIP_SDK_5`, поэтому
+1. **Recursion.** `hipew` in standalone is built with `WITH_HIP_SDK_5`, so
    `WIN_DRIVER = "amdhip64.dll"` (`work/cycles/third_party/hipew/include/hipew5.h:20`)
-   и грузится через `LoadLibraryA("amdhip64.dll")` — первой в порядке поиска идёт
-   папка приложения. Шим, названный `amdhip64.dll`, найдёт **сам себя** в
-   `rx_init_once` (`hip_shim/shim.c:523`), `rx_sym()` начнёт возвращать его же
-   форвардеры — бесконечная рекурсия.
-2. **ABI клиента.** Шим написан под HIP6-клиента: он **всегда** перекладывает
-   `hipMemoryType` HIP6→HIP5 и раскладывает `HIP_MEMCPY2D/3D`
+   and it loads through `LoadLibraryA("amdhip64.dll")`, with the application folder
+   first in the search order. A shim named `amdhip64.dll` finds **itself** in
+   `rx_init_once` (`hip_shim/shim.c:523`), `rx_sym()` starts handing back its own
+   forwarders, and the recursion never ends.
+2. **Client ABI.** The shim is written for the HIP6 client: it **always** converts
+   `hipMemoryType` from HIP6 to HIP5 and unpacks `HIP_MEMCPY2D/3D`
    (`shim.c:1063–1100`, `1163,1183,1200,1233,1249`, `hipPointerGetAttributes:1217`).
-   HIP5-клиент пришлёт HIP5-структуры: `Device=1` будет прочитан как HIP6
-   `Host=1` и превращён в `Host=0` — копирование текстур уйдёт не туда.
-3. **Мусор рядом.** В `build/hip/bin/` лежала `amdhip64_6.dll` размером
-   19 435 536 Б — побайтовая копия системного драйвера, а не шим. Ровно та
-   ловушка, о которой предупреждает `tools/cyclesrx/README.md:70`.
+   A HIP5 client sends HIP5 structs, so `Device=1` gets read as HIP6 `Host=1` and
+   turned into `Host=0`, and texture copies land in the wrong place.
+3. **Junk next door.** `build/hip/bin/` held `amdhip64_6.dll` at 19 435 536 bytes, a
+   byte-for-byte copy of the system driver rather than the shim. Exactly the trap
+   that `tools/cyclesrx/README.md:70` warns about.
 
-Лечить это вторым режимом шима — 5–7 ч работы. Лечить причину — дешевле.
+A second shim mode costs 5–7 h. Fixing the cause is cheaper.
 
-### 2.2. Решение: собрать standalone как HIP6-клиента
+### 2.2. The fix: build standalone as a HIP6 client
 
-`CYCLESRX_HIP_SDK_5=OFF` (значение по умолчанию в апстриме) — это конфигурация
-Blender: hipew6 просит `hipGetDevicePropertiesR0600`, `WIN_DRIVER` равно
-`amdhip64_6.dll`, структуры — HIP6. Дальше шим делает с ними ровно то, что делает
-в Blender каждый день.
+`CYCLESRX_HIP_SDK_5=OFF` (the upstream default) is Blender's configuration: hipew6
+asks for `hipGetDevicePropertiesR0600`, `WIN_DRIVER` is `amdhip64_6.dll`, and the
+structs are HIP6. From there the shim does with them exactly what it does inside
+Blender every day.
 
-Проверено на этой машине:
+Checked on this machine:
 
-| Проверка | Результат |
+| Check | Result |
 |---|---|
-| пересборка (`cmake -DCYCLESRX_HIP_SDK_5=OFF`, 170 шагов) | ~5 мин, без ошибок |
-| бинарь | содержит `amdhip64_6.dll` и `hipGetDevicePropertiesR0600` |
-| рендер `scene_monkey_flat` 320×200×32 с шимом рядом | OK, ~3 с |
-| журнал шима | `хук release(): установлен (fn=…8D60)`, драйвер `System32\amdhip64.dll`, `props[0]: RX 580, gfx803` |
-| пиксели против прежней HIP5-сборки | **побайтово совпали**, `md5 599606d1…` |
-| прежняя HIP5-сборка без шима, та же сцена | упала **4 раза из 5** — проблема воспроизвелась |
+| rebuild (`cmake -DCYCLESRX_HIP_SDK_5=OFF`, 170 steps) | ~5 min, no errors |
+| the binary | contains `amdhip64_6.dll` and `hipGetDevicePropertiesR0600` |
+| render of `scene_monkey_flat` 320×200×32 with the shim beside it | OK, ~3 s |
+| shim log | `release() hook: installed (fn=…8D60)`, driver `System32\amdhip64.dll`, `props[0]: RX 580, gfx803` |
+| pixels against the earlier HIP5 build | **matched byte for byte**, `md5 599606d1…` |
+| the earlier HIP5 build without the shim, same scene | crashed **4 times out of 5**, the problem reproduced |
 
-То есть: падение воспроизводится на старой сборке и исчезает на новой с шимом,
-при этом картинка не меняется.
+So the crash reproduces on the old build and disappears on the new one with the shim,
+and the picture does not change.
 
-### 2.3. Что осталось сделать
+### 2.3. What is left to do
 
-**a) Сборка.** В `work/build-hip.bat` добавить `-DCYCLESRX_HIP_SDK_5=OFF`
-(сейчас флаг ставится вручную) и после сборки копировать
-`tools/cyclesrx/hip_shim/amdhip64_6.dll` в `build/hip/bin/`.
+**a) Build.** In `work/build-hip.bat` add `-DCYCLESRX_HIP_SDK_5=OFF` (the flag is set
+by hand right now), and after the build copy `tools/cyclesrx/hip_shim/amdhip64_6.dll`
+into `build/hip/bin/`.
 
-**b) Загрузчик шима — по абсолютному пути** (`shim.c`, `rx_init_once`). При имени
-`amdhip64_6.dll` рекурсия невозможна, но защита нужна: шим можно переименовать,
-и он же обслуживает `CYCLESRX_HIP_RUNTIME`.
+**b) Shim loader by absolute path** (`shim.c`, `rx_init_once`). Recursion is
+impossible with the name `amdhip64_6.dll`, but the guard is still worth having: the
+shim can be renamed, and it also serves `CYCLESRX_HIP_RUNTIME`.
 
 ```
-self      = hInstance из DllMain (или GetModuleHandleExA по адресу шима)
+self      = hInstance from DllMain (or GetModuleHandleExA by the shim's address)
 self_path = GetModuleFileNameA(self)
-порядок:
-  1) CYCLESRX_HIP_RUNTIME (существующая ветка)
+order:
+  1) CYCLESRX_HIP_RUNTIME (existing branch)
   2) %SystemRoot%\System32\amdhip64.dll
   3) LoadLibraryExA("amdhip64.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32)
-после загрузки: если путь загруженного == self_path → FATAL в лог, без вызовов
+after loading: if the loaded path == self_path -> FATAL to the log, no calls
 ```
 
-Для 32-битного процесса `GetSystemDirectoryA` вернёт `SysWOW64`, а 32-битного
-драйвера нет — при отсутствии файла брать `%WINDIR%\System32` с
+In a 32-bit process `GetSystemDirectoryA` returns `SysWOW64`, and there is no 32-bit
+driver, so when that file is missing fall back to `%WINDIR%\System32` with
 `Wow64DisableWow64FsRedirection`.
 
-**c) Чистка.** Удалить 19-МБ копию драйвера из `build/hip/bin/`, добавить в
-`package.py` проверку, что рядом с `cycles.exe` нет посторонних `amdhip64_*.dll`.
+**c) Cleanup.** Delete the 19 MB driver copy from `build/hip/bin/`, and add a check to
+`package.py` that no stray `amdhip64_*.dll` sits next to `cycles.exe`.
 
-**d) Версия в ресурсе — с оговоркой.** Если добавлять шиму `VERSIONINFO`,
-`FileVersion` должен быть ≥ 10.0.3354.13: `hipewHasOldDriver` (`hipew.c:209`)
-читает версию **файла по имени** `amdhip64.dll`/`amdhip64_6.dll`, то есть нашего
-шима, и при «старой» версии откажется грузить библиотеку целиком. Сейчас ресурса
-нет и проверка проходит; после добавления — перепроверить.
+**d) Version resource, with a caveat.** If the shim gets a `VERSIONINFO`,
+`FileVersion` has to be ≥ 10.0.3354.13: `hipewHasOldDriver` (`hipew.c:209`) reads the
+version of the **file by name** `amdhip64.dll`/`amdhip64_6.dll`, which is our shim,
+and on an "old" version it refuses to load the library at all. There is no resource
+today and the check passes; after adding one, check again.
 
-**e) Документы.** В README standalone-сборки — «запускать с шимом»;
-`Render-Retry.cmd` перевести в разряд аварийных.
+**e) Documents.** In the standalone README: "run it with the shim". Move
+`Render-Retry.cmd` into the emergency bucket.
 
-### 2.4. Проверки
+### 2.4. Checks
 
-1. Серия 50 запусков: `scene_monkey_flat.xml`, `scene_cube_volume.xml`, сцена с
-   **image-текстурой** (единственное место, где HIP5/HIP6 ABI ещё может
-   аукнуться — `hipDrvMemcpy2DUnaligned`, `device_impl.cpp:783,872`). Ожидание 50/50.
-2. `work/test-gpu-matrix.sh` — 9/9 без ретраев.
-3. Холодный кэш: удалить `build/hip/bin/cache/kernels`, прогнать один рендер —
-   JIT должен собрать ядро и не упасть.
-4. Пиксели: `md5` совпадает с эталоном прежней сборки (уже проверено на
+1. A series of 50 runs: `scene_monkey_flat.xml`, `scene_cube_volume.xml`, and a scene
+   with an **image texture** (the only place where the HIP5/HIP6 ABI can still bite:
+   `hipDrvMemcpy2DUnaligned`, `device_impl.cpp:783,872`). Expected 50/50.
+2. `work/test-gpu-matrix.sh`: 9/9 with no retries.
+3. Cold cache: delete `build/hip/bin/cache/kernels`, run one render. JIT has to build
+   the kernel and not crash.
+4. Pixels: `md5` matches the reference from the earlier build (already checked on
    monkey: `599606d1…`).
 
-### 2.5. Оценка
+### 2.5. Estimate
 
-1–2 ч: правка `build-hip.bat` и копирование шима — 10 мин, сцена с текстурой —
-30 мин, серии — 30 мин. Риски: image-текстуры (ABI) и холодный JIT; оба
-закрываются пунктами 2.4.1 и 2.4.3.
+1–2 h: editing `build-hip.bat` and copying the shim takes 10 min, the textured scene
+30 min, the series 30 min. Risks: image textures (ABI) and cold JIT. Items 2.4.1 and
+2.4.3 close both.
 
 ---
 
-## 3. З2. Хук `release()`: поиск по сигнатуре + явный статус
+## 3. Z2. The `release()` hook: signature search + explicit status
 
-### 3.1. Проблема
+### 3.1. The problem
 
-Сейчас (`shim.c:157–199`) адрес жёстко `base + 0x3A8D60`, проверяются 5 байт
-пролога. На другом драйвере хук молча не ставится (`rx_log(0, "сигнатура не
-совпала")`), и пользователь возвращается к ~50 % падений — при этом установщик
-считает установку успешной, если пробный рендер прошёл с 3-й попытки.
+Today (`shim.c:157–199`) the address is hardcoded as `base + 0x3A8D60` and 5 bytes of
+the prologue are checked. On a different driver the hook silently fails to install
+(`rx_log(0, "signature mismatch")`) and the user is back to ~50 % crashes, while the
+installer calls the installation a success if the trial render got through on the 3rd
+attempt.
 
-### 3.2. Что сделать
+### 3.2. What to do
 
-**a) Поиск функции вместо смещения** (`rx_install_release_hook`):
+**a) Find the function instead of using an offset** (`rx_install_release_hook`):
 
-1. Разобрать PE-заголовки загруженного `amdhip64.dll`, взять диапазон `.text`.
-2. Таблица отпечатков `hip_shim/driver_hooks.json`:
+1. Parse the PE headers of the loaded `amdhip64.dll` and take the `.text` range.
+2. The fingerprint table `hip_shim/driver_hooks.json`:
    ```json
    { "10.0.3584.0": { "offset": "0x3A8D60",
                       "prologue": "48895C2408574883EC20",
-                      "fingerprint": "<32–48 байт тела с wildcard'ами>" } }
+                      "fingerprint": "<32–48 bytes of body with wildcards>" } }
    ```
-   Быстрый путь: версия файла совпала → берём offset, но всё равно сверяем
-   prologue и fingerprint.
-3. Медленный путь (неизвестная версия): сканировать `.text` по fingerprint.
-   Требования: ровно одно совпадение; иначе — отказ (лучше не хукнуть, чем
-   запатчить не ту функцию).
-4. Перед патчем проверить, что первые 5 байт — целая инструкция (`48 89 5C 24 08`,
-   `mov [rsp+8], rbx`) — трамплин копирует ровно 5 байт.
-5. Добавить `CYCLESRX_HIP_HOOK_OFFSET` (hex, для отладки) и оставить
+   Fast path: the file version matched, so take the offset, but verify the prologue
+   and the fingerprint anyway.
+3. Slow path (unknown version): scan `.text` by fingerprint. Requirements: exactly one
+   match, otherwise refuse (better not to hook than to patch the wrong function).
+4. Before patching, check that the first 5 bytes form a whole instruction
+   (`48 89 5C 24 08`, `mov [rsp+8], rbx`), because the trampoline copies exactly
+   5 bytes.
+5. Add `CYCLESRX_HIP_HOOK_OFFSET` (hex, for debugging) and keep
    `CYCLESRX_HIP_HOOK_RELEASE=0`.
 
-**b) Статус хука — в файл.** После установки/отказа писать
-`%TEMP%\cyclesrx-hook.status` (одна строка key=value):
+**b) Hook status to a file.** After an install or a refusal, write
+`%TEMP%\cyclesrx-hook.status` (a single key=value line):
 
 ```
 installed=1 driver=10.0.3584.0 offset=0x3A8D60 match=table skipped=0
 installed=0 driver=10.0.3601.0 reason=signature
 ```
 
-Плюс экспорт `CyclesRxGetHookStats(int *installed, long *skipped, char *driver)`
-для `selftest.py`. Файл перезаписывается при выходе процесса — с итоговым
-`skipped`, чтобы соак видел счётчик без разбора журнала.
+Plus an export `CyclesRxGetHookStats(int *installed, long *skipped, char *driver)` for
+`selftest.py`. The file is rewritten when the process exits, with the final `skipped`,
+so the soak sees the counter without parsing the log.
 
-**c) Установщик обязан предупредить.** В `Invoke-Verify` (`cyclesrx.ps1:334`)
-после пробного рендера прочитать статус; если `installed=0` — красный блок:
+**c) The installer has to warn.** In `Invoke-Verify` (`cyclesrx.ps1:334`), after the
+trial render, read the status; if `installed=0`, print a red block:
 
 ```
-ВНИМАНИЕ: драйвер AMD 10.0.3601.0 не поддерживается обходом падений.
-Рендер работает, но может падать в ~50 % запусков.
-  1) откатите драйвер на 31.0.21925.1001 (amdhip64.dll 10.0.3584.0);
-  2) или пришлите версию драйвера разработчику — обновим таблицу.
+WARNING: AMD driver 10.0.3601.0 is not supported by the crash workaround.
+Rendering works but may crash in ~50 % of runs.
+  1) roll the driver back to 31.0.21925.1001 (amdhip64.dll 10.0.3584.0);
+  2) or send the driver version to the developer and we will extend the table.
 ```
 
-Установку при этом не отменять (файлы валидны), но код возврата — 0 с явным
-предупреждением; в манифест писать `hook=off`.
+The installation still goes ahead (the files are valid), but the return code is 0 with
+an explicit warning; write `hook=off` into the manifest.
 
-**d) Деградации нет — только предупреждение.** Проверено 8 декабря: эмуляция
-`prefix_sum` (см. f) падения **не убирает**, поэтому «тихий откат на эмуляцию»
-не поможет. Если хук не встал — честное предупреждение (c) + `Render-Retry.cmd`
-как аварийный путь. Обещать пользователю «работает, но медленнее» нельзя.
+**d) No degradation path, only a warning.** Checked on 8 December: emulating
+`prefix_sum` (see f) does **not** remove the crashes, so a "quiet fallback to
+emulation" would not have helped either. If the hook does not install, the honest
+warning (c) plus `Render-Retry.cmd` as the emergency route. Promising the user "it
+works, only slower" is not an option.
 
-**e) Инструмент для новой версии драйвера.** `tools/cyclesrx/hook_probe.py`:
-через `ctypes` грузит `amdhip64.dll`, повторяет сканер на Python, печатает
-offset/fingerprint/уникальность и готовую строку для `driver_hooks.json`.
-Это превращает «пересчитать смещение» из реверса в одну команду.
+**e) A tool for a new driver version.** `tools/cyclesrx/hook_probe.py` loads
+`amdhip64.dll` through `ctypes`, repeats the scanner in Python, and prints the offset,
+the fingerprint, whether it is unique, and a ready line for `driver_hooks.json`. That
+turns "recompute the offset" from reverse engineering into one command.
 
-**f) Эксперимент «а нужен ли хук» — проведён, ответ: нужен.**
-24 запуска Blender-селфтеста с `CYCLESRX_HIP_HOOK_RELEASE=0
-CYCLESRX_HIP_EMU_PREFIX=1`: **ok=9, crash=15 из 24** (базовая линия без обхода —
-~12/24). Отдельный прогон с журналом 2-го уровня подтвердил, что эмуляция
-реально исполнялась («эмуляция на CPU» ×3, сбоев эмуляции нет), — значит триггер
-шире, чем `kernel_gpu_prefix_sum`, и подмена одного ядра на CPU ничего не даёт.
+**f) The "do we even need the hook" experiment ran, and the answer is yes.**
+24 Blender self-test runs with `CYCLESRX_HIP_HOOK_RELEASE=0
+CYCLESRX_HIP_EMU_PREFIX=1`: **ok=9, crash=15 out of 24** (the baseline with no
+workaround is ~12/24). A separate run at log level 2 confirmed that the emulation
+really executed ("emulation on CPU" ×3, no emulation failures), so the trigger is
+wider than `kernel_gpu_prefix_sum` and swapping a single kernel to CPU buys nothing.
 
-Вывод: **хук — единственный работающий обход**, и его надёжность (a–c) — самый
-критичный пункт всего релиза. Утечка (З4) при этом неизбежна и её надо мерить,
-а не устранять.
+Conclusion: **the hook is the only workaround that works**, and its reliability (a–c)
+is the most critical item in the whole release. The leak (Z4) is unavoidable in that
+setup and has to be measured, not eliminated.
 
-Запуск через `extra` (упаковать kernarg самим) тоже закрыт: драйвер возвращает
-`hipErrorInvalidValue` даже для простого ядра без hidden-аргументов — проверено
-с выравниванием 16/256 и `size_t*` вместо `int*`. Остаётся один путь без патча
-чужого кода — код-объект COV4 (без hidden-аргументов); он вынесен в отдельный
-спайк с гейтом (`docs/plans/2026-12-08-gfx803-no-workarounds-design.md`, §2A).
-Если спайк пройдёт — хук удаляется вместе с утечкой и привязкой к драйверу.
+Launching through `extra` (packing the kernarg ourselves) is closed too: the driver
+returns `hipErrorInvalidValue` even for a simple kernel without hidden arguments,
+checked with 16/256 alignment and with `size_t*` instead of `int*`. That leaves one
+path without patching someone else's code, the COV4 code object (no hidden
+arguments), and it is carved out into a separate spike with a gate
+(`docs/plans/2026-12-08-gfx803-no-workarounds-design.md`, §2A). If the spike passes,
+the hook goes away together with the leak and the driver pinning.
 
-### 3.3. Проверки
+### 3.3. Checks
 
-1. Целевой драйвер: в журнале `match=table`, offset тот же `0x3A8D60`, серия 24/24.
-2. Подмена: скопировать драйвер, испортить один байт в prologue, загрузить через
-   `CYCLESRX_HIP_RUNTIME` → `installed=0 reason=signature`, установщик показывает
-   предупреждение. Падения в этом режиме ожидаемы — обхода нет.
-3. `hook_probe.py` на системном файле даёт ровно одно совпадение и тот же offset.
-4. Установщик на «чужой» версии печатает предупреждение (проверить, подсунув
-   статус-файл вручную).
+1. Target driver: the log says `match=table`, the offset is still `0x3A8D60`, series
+   24/24.
+2. Substitution: copy the driver, corrupt one byte in the prologue, load it through
+   `CYCLESRX_HIP_RUNTIME` → `installed=0 reason=signature`, and the installer shows
+   the warning. Crashes in this mode are expected: there is no workaround.
+3. `hook_probe.py` on the system file gives exactly one match and the same offset.
+4. The installer on a "foreign" version prints the warning (check by feeding it a
+   status file by hand).
 
-### 3.4. Оценка и риски
+### 3.4. Estimate and risks
 
-6–8 ч. Риск: fingerprint может оказаться неуникальным на другой сборке — тогда
-отказ и предупреждение (это штатное поведение, не баг). Второй риск: функция
-`release()` в новой сборке начнётся с инструкции длиннее 5 байт — трамплин
-сломается; поэтому в fingerprint жёстко зашит ожидаемый prologue, а при его
-отсутствии хук не ставится.
-
----
-
-## 4. З3. Подвисания GPU (мигание, TDR-класс)
-
-Воспроизвести не удалось, событий 4101/141 нет. Пока нет репро — **не чиним, а
-вооружаемся**: комплект и регламент, чтобы следующее обращение было с данными.
-
-**Первый реальный след (9 декабря).** В `C:\Windows\LiveKernelReports` лежат
-20 watchdog-дампов за 4–8 декабря, включая `AMD_WATCHDOG-20261204-1706.dmp` и
-дамп 7,98 ГБ `WATCHDOG-20261204-1708.dmp`; свежие — 6 декабря 22:51–23:20 и
-8 декабря 20:22–20:24. В журнале System при этом **нет** 4101/141 — то есть
-восстановления драйвера были, но в виде LiveKernelEvent, а не TDR-события.
-
-**Живое воспроизведение (9 декабря, 20:00–20:12).** Запуск Blender **в GUI**
-на этой машине даёт в консоли `Implementation unexpectedly missing
-WGL_ARB_extensions_string. Probably a libepoxy bug` / `Warning! Using result of
-ChoosePixelFormat`; через несколько секунд — три watchdog-дампа
-(`WATCHDOG-20261209-2000/2001/2003.dmp`), после чего **устройство ушло в
-`Status: Error`, `ConfigManagerErrorCode: 31`**, а `hipInit()` стал возвращать
-`100` (нет устройства). `pnputil /restart-device` вернул статус PnP в OK, но
-HIP не ожил; помогла только перезагрузка (10 декабря 07:10).
-
-Вывод: на этой машине виноват не Cycles, а GUI-путь Blender/OpenGL — сломанный
-WGL-контекст доводит драйвер до watchdog-таймаута. Поэтому 8-часовой соак
-гоняется **без GUI** (`soak_headless.py`): тот же Cycles/HIP и тот же шим, но
-без WGL. `soak_gui.py` остаётся для машины с рабочим GL — запускать только
-убедившись, что окно Blender открывается без этих предупреждений.
-
-Это ещё не значит, что виноват Cycles (на машине шли и другие эксперименты),
-но это первый материал для разбора: `!analyze -v` по `AMD_WATCHDOG*.dmp`
-называет драйвер и стек. Комплект ниже их фиксирует.
-
-**a) `tools/cyclesrx/diag/collect_gpu_hang.ps1`** собирает в один zip:
-- `Get-WinEvent` по System за 48 ч: провайдеры `Display`, `amdkmdap`,
-  `WHEA-Logger`, `Kernel-Power`, `BugCheck`; ID 4101, 141, 117, 1001;
-- `Get-CimInstance Win32_VideoController` (версия/дата драйвера), `dxdiag /t`;
-- ветку реестра TDR (`TdrLevel`, `TdrDelay`, `TdrDdiDelay`);
-- наличие `C:\Windows\LiveKernelReports\*` и `MEMORY.DMP`;
-- `%TEMP%\cyclesrx-hip.log`, `cyclesrx-hook.status`, лог рендера;
-- путь к `.blend` (и сам файл, если < 50 МБ).
-
-**b) На следующий раз — запись `wpr -start GPU -filemode`** (профиль GPU есть в
-Windows SDK; на машине пользователя — через `wpr.exe` из состава ОС). Инструкция
-в `docs/12` §4, чтобы включалось до запуска рендера.
-
-**c) Регламент разбора** (в тот же документ):
-1. Есть 4101/141 → это TDR, отказ драйвера/GPU, не наш код: проверять питание,
-   температуру, частоты (undervolt?), повторить на стоковых настройках; писать в AMD.
-2. Нет событий, но картинка мигает → смотреть, не меняется ли режим вывода
-   (HDR/частота/композитор), и не является ли это перерисовкой окна Blender;
-   собрать `--debug-gpu` лог.
-3. Есть репро на конкретном `.blend` → бисекция фич (`CYCLESRX_HIP_COMPAT=0`,
-   `SERIALIZE=1`, `SYNC_LAUNCH=1`, отключение volume/denoise/light tree),
-   затем — отдельная задача с моделью.
-4. Учесть закрытый вопрос COV4: мигание на COV4-ядре объяснялось статической
-   приватной памятью 16 КБ (docs/11 §13.7); на COV5 не воспроизводится.
-
-Оценка: 3 ч на скрипт и документ, дальше — по факту репро.
+6–8 h. Risk: the fingerprint may be non-unique on another build, in which case
+refusal and a warning (normal behaviour, not a bug). Second risk: `release()` in a new
+build may begin with an instruction longer than 5 bytes and break the trampoline,
+which is why the expected prologue is hardcoded into the fingerprint and the hook does
+not install without it.
 
 ---
 
-## 5. З4. Утечка от пропущенного `release()`
+## 4. Z3. GPU hangs (flicker, the TDR class)
 
-Сейчас счётчик `g_hook_skipped` (`shim.c:109,147`) только пишется в лог для
-первых пяти пропусков и нигде не суммируется.
+It would not reproduce, and there are no 4101/141 events. With no repro we **do not
+fix it, we arm ourselves**: a kit and a procedure, so the next report arrives with
+data.
 
-Эмуляция `prefix_sum` падения не убирает (§3.2f), значит хук остаётся, и утечка
-неизбежна. Задача — измерить её и записать предел в README, а не устранить.
+**First real trace (9 December).** `C:\Windows\LiveKernelReports` holds 20 watchdog
+dumps from 4–8 December, including `AMD_WATCHDOG-20261204-1706.dmp` and a 7.98 GB dump
+`WATCHDOG-20261204-1708.dmp`; the fresh ones are 6 December 22:51–23:20 and 8 December
+20:22–20:24. The System log at that time has **no** 4101/141 entries, so driver
+recoveries did happen, just as LiveKernelEvent rather than a TDR event.
 
-**a) Учёт.** В `rx_init_once` зарегистрировать `atexit`-обработчик (не `DllMain`
-— там loader lock и `fopen` нельзя) и писать при выходе:
-`release(): пропущено всего N, установлен=1, driver=…`. Плюс экспорт
-`CyclesRxGetHookStats` (см. З2b), чтобы `selftest.py` и соак читали счётчик без
-разбора лога.
+**Live reproduction (9 December, 20:00–20:12).** Starting Blender **in the GUI** on
+this machine puts `Implementation unexpectedly missing WGL_ARB_extensions_string.
+Probably a libepoxy bug` / `Warning! Using result of ChoosePixelFormat` in the
+console; a few seconds later three watchdog dumps appear
+(`WATCHDOG-20261209-2000/2001/2003.dmp`), after which **the device went to
+`Status: Error`, `ConfigManagerErrorCode: 31`** and `hipInit()` started returning
+`100` (no device). `pnputil /restart-device` put the PnP status back to OK, but HIP
+never came back; only a reboot helped (10 December 07:10).
 
-**b) Замер.** `tools/cyclesrx/soak_leak.ps1`:
-- запускает Blender с длинным рендером (например, 4K, 512 spp, или цикл из 20
-  рендеров через Python-таймер) на 2–12 ч;
-- каждые 60 с снимает `PrivateMemorySize64`, `WorkingSet64`, `Handles`;
-- после выхода берёт N из статуса и считает МБ/ч и байт на пропуск.
+Conclusion: on this machine the culprit is not Cycles but Blender's GUI/OpenGL path.
+A broken WGL context drives the driver into a watchdog timeout. That is why the
+8-hour soak runs **without a GUI** (`soak_headless.py`): the same Cycles/HIP and the
+same shim, minus WGL. `soak_gui.py` stays for a machine with working GL, and should
+only be started after confirming that the Blender window opens without those
+warnings.
 
-**c) Критерий.** Если рост линеен по N и ≤ 1 МБ/ч — фиксируем как известное
-ограничение (пропуск = одна структура драйвера) и пишем в README. Если больше —
-возвращаемся к причине: скорее всего, портится не один указатель, а массив,
-и тогда нужен другой обход (например, не патчить `release`, а подменять
-`hipModuleLaunchKernel` и держать копию kernarg-буфера живой до завершения
-стрима).
+That still does not prove Cycles is at fault (other experiments were running on the
+machine), but it is the first material to work with: `!analyze -v` on the
+`AMD_WATCHDOG*.dmp` files names the driver and the stack. The kit below collects
+them.
 
-Оценка: 2 ч кода + ночной прогон.
+**a) `tools/cyclesrx/diag/collect_gpu_hang.ps1`** gathers into one zip:
+- `Get-WinEvent` over System for 48 h: providers `Display`, `amdkmdap`,
+  `WHEA-Logger`, `Kernel-Power`, `BugCheck`; IDs 4101, 141, 117, 1001;
+- `Get-CimInstance Win32_VideoController` (driver version and date), `dxdiag /t`;
+- the TDR registry branch (`TdrLevel`, `TdrDelay`, `TdrDdiDelay`);
+- the presence of `C:\Windows\LiveKernelReports\*` and `MEMORY.DMP`;
+- `%TEMP%\cyclesrx-hip.log`, `cyclesrx-hook.status`, the render log;
+- the path to the `.blend` (and the file itself if it is under 50 MB).
 
-**Результат замера (9–10 декабря).** 8-часовой соак без GUI (`soak_headless.py`):
-96/96 рендеров, 0 падений, **private 2323 → 2702 МБ, +378 МБ, ровный рост
-+44…45 МБ/ч**, пропущено `release()` — **3072** (≈32 на рендер).
+**b) Next time, capture `wpr -start GPU -filemode`** (the GPU profile ships with the
+Windows SDK; on a user's machine use `wpr.exe` from the OS itself). The instruction
+lives in `docs/12` §4 so that capture starts before the render.
 
-Контроль на **CPU** (тот же соак, `CYCLESRX_SOAK_CPU=1`): после прогрева
-(первые два рендера, +76 МБ на загрузку ядер/кэшей) — **ровно 0 МБ/ч**.
-Значит рост даёт GPU-путь, а не Blender/Cycles.
+**c) Triage procedure** (same document):
+1. 4101/141 present → this is TDR, a driver/GPU failure, not our code: check power,
+   temperature, clocks (undervolt?), repeat on stock settings; report to AMD.
+2. No events but the picture flickers → check whether the output mode is changing
+   (HDR/refresh rate/compositor) and whether this is Blender redrawing its window;
+   collect a `--debug-gpu` log.
+3. A repro on a specific `.blend` → bisect features (`CYCLESRX_HIP_COMPAT=0`,
+   `SERIALIZE=1`, `SYNC_LAUNCH=1`, disabling volume/denoise/light tree), then open a
+   separate task with the model.
+4. Keep the closed COV4 question in mind: the flicker on the COV4 kernel turned out
+   to be 16 KB of static private memory (docs/11 §13.7); it does not reproduce on
+   COV5.
 
-Атрибуция: 3072 пропуска × ≈123 КБ = 378 МБ — совпадает с наблюдаемым ростом.
-То есть утекает именно объект, который не освобождается при пропуске
-`release()` (≈123 КБ на пропуск, ≈32 пропуска на кадр).
-
-Практически: 8-часовая сессия — +400 МБ, сутки — +1,2 ГБ. На 32 ГБ терпимо,
-но в README записано. Убирается только патчем места порчи (спайк C: не
-пропускать `release()`, а не давать указателю испортиться) — это отдельная
-задача, не блокер релиза.
-
----
-
-## 6. З5. Статистика для релиза
-
-**a) `test_stability.sh`** — добавить `--json <файл>` и `--scene <xml>`:
-на выходе `{n, ok, crash, fail, times[], config}`. 300 запусков при текущих
-~8 с на процесс — около 40 минут.
-
-**b) `tools/cyclesrx/soak_gui.py`** — GUI-соак:
-- открывает сцену, включает Rendered, ставит HIP;
-- каждые 5 минут: F12 (16 spp) → сохранение PNG, смена пары настроек
-  (samples, denoise, viewport shading) — чтобы гонять разные пути;
-- пишет CSV: время, `PrivateBytes`, `WorkingSet`, `Handles`, GDI-объекты,
-  результат рендера;
-- по завершении — сводка: рендеров, падений, дрейф памяти.
-
-**c) Прогон.** 3 сцены × 100 процессов + 8-часовой соак (ночь). Результаты —
-таблица в `docs/11` (§13.10 «Статистика релиза») и в `IMPLEMENTED.md`.
-
-Оценка: 2 ч кода, 1,5 ч прогон, ночь соака.
+Estimate: 3 h for the script and the document, then it depends on the repro.
 
 ---
 
-## 7. З6. Покрытие функций
+## 5. Z4. The leak from a skipped `release()`
 
-**a) baking.** Сцена: плоскость с UV, материал с процедурной текстурой, активный
-Image Texture. `bpy.ops.object.bake(type='DIFFUSE', pass_filter={'COLOR'})` в
-`-b`-режиме, два прогона (GPU/CPU), сравнение картинок. Критерий: max diff в
-пределах шума, артефактов нет.
+Right now the `g_hook_skipped` counter (`shim.c:109,147`) only writes the first five
+skips to the log and is never summed anywhere.
 
-**b) light linking.** Blender 5.x: `obj.light_linking.receiver_collection`.
-Сцена с двумя объектами и лампой, привязанной к одному; рендер GPU vs CPU;
-сравнение. Критерий: освещён только привязанный объект, расхождение с CPU — шум.
+Emulating `prefix_sum` does not remove the crashes (§3.2f), so the hook stays and the
+leak is unavoidable. The task is to measure it and record the ceiling in the README,
+not to eliminate it.
 
-**c) Остальное — в ограничения, а не в задачи:**
-- HIP-RT — на gfx803 нет RT-ядер, недостижимо; в README прямо.
-- Мульти-GPU — второй карты нет; статус «не проверялось», в README —
-  «официально одна карта».
-- Вьюпортный interop (GL/Vulkan) — не реализован, вьюпорт идёт копированием.
-  Перед релизом измерить цену: латентность обновления вьюпорта 1080p в
-  Rendered. Если ≤ ~200 мс — оставить как есть и задокументировать; interop
-  вынести в отдельный spike (2–4 недели), в 1.0 не тащить.
+**a) Accounting.** In `rx_init_once` register an `atexit` handler (not `DllMain`,
+where the loader lock rules out `fopen`) and write on exit:
+`release(): skipped N total, installed=1, driver=…`. Plus the `CyclesRxGetHookStats`
+export (see Z2b), so `selftest.py` and the soak read the counter without parsing the
+log.
 
-**d) Матрица.** Обновить таблицу в `docs/08 §9` и `docs/11`: добавить строки
-baking/light linking, статусы «не проверялось» для мульти-GPU.
+**b) Measurement.** `tools/cyclesrx/soak_leak.ps1`:
+- starts Blender with a long render (4K at 512 spp, say, or a loop of 20 renders
+  driven by a Python timer) for 2–12 h;
+- samples `PrivateMemorySize64`, `WorkingSet64`, `Handles` every 60 s;
+- after exit takes N from the status and computes MB/h and bytes per skip.
 
-Оценка: 5–7 ч.
+**c) Criterion.** If the growth is linear in N and ≤ 1 MB/h, record it as a known
+limitation (a skip equals one driver struct) and put it in the README. If it is
+larger, go back to the cause: most likely it is not one pointer that gets corrupted
+but an array, and then a different workaround is needed, for example not patching
+`release` but replacing `hipModuleLaunchKernel` and keeping a copy of the kernarg
+buffer alive until the stream finishes.
+
+Estimate: 2 h of code plus an overnight run.
+
+**Measurement result (9–10 December).** 8-hour soak without a GUI
+(`soak_headless.py`): 96/96 renders, 0 crashes, **private 2323 → 2702 MB, +378 MB,
+steady growth of +44…45 MB/h**, `release()` skipped **3072** times (≈32 per render).
+
+The **CPU** control (same soak, `CYCLESRX_SOAK_CPU=1`): after warm-up (the first two
+renders, +76 MB for kernels and caches) it sits at **exactly 0 MB/h**. So the growth
+comes from the GPU path, not from Blender or Cycles.
+
+Attribution: 3072 skips × ≈123 KB = 378 MB, which matches the observed growth. The
+leaking object is the one that is not freed when `release()` is skipped (≈123 KB per
+skip, ≈32 skips per frame).
+
+In practice an 8-hour session costs +400 MB and a day costs +1.2 GB. Tolerable on
+32 GB, and recorded in the README. Only a patch at the corruption site removes it
+(spike C: stop skipping `release()` instead of letting the pointer get corrupted).
+That is a separate task, not a release blocker.
 
 ---
 
-## 8. З7. Привязка ядра к версии Blender
+## 6. Z5. Statistics for the release
 
-Сейчас Cycles ищет `lib/kernel_gfx803.fatbin.zst` по фиксированному имени
-(`device_impl.cpp:249`) и **не проверяет** ни версию, ни хэш исходников: ядро от
-другого Blender загрузится молча и даст мусор в `KernelGlobals`.
+**a) `test_stability.sh`**: add `--json <file>` and `--scene <xml>`, emitting
+`{n, ok, crash, fail, times[], config}`. 300 runs at the current ~8 s per process is
+about 40 minutes.
 
-**a) Метаданные при сборке.** `build_kernel.py` рядом с `.fatbin.zst` пишет
-`<out>.meta.json`:
+**b) `tools/cyclesrx/soak_gui.py`**, the GUI soak:
+- opens a scene, switches to Rendered, selects HIP;
+- every 5 minutes: F12 (16 spp) → save a PNG, change a couple of settings (samples,
+  denoise, viewport shading) so different paths get exercised;
+- writes a CSV: time, `PrivateBytes`, `WorkingSet`, `Handles`, GDI objects, render
+  result;
+- on completion, a summary: renders, crashes, memory drift.
+
+**c) The run.** 3 scenes × 100 processes plus an 8-hour soak (overnight). The results
+go into a table in `docs/11` (§13.10, "Release statistics") and into `IMPLEMENTED.md`.
+
+Estimate: 2 h of code, 1.5 h of running, one night of soak.
+
+---
+
+## 7. Z6. Feature coverage
+
+**a) baking.** Scene: a plane with UVs, a material with a procedural texture, an
+active Image Texture. `bpy.ops.object.bake(type='DIFFUSE', pass_filter={'COLOR'})` in
+`-b` mode, two runs (GPU/CPU), then compare the images. Criterion: max diff within
+noise, no artifacts.
+
+**b) light linking.** Blender 5.x: `obj.light_linking.receiver_collection`. A scene
+with two objects and a lamp linked to one of them; render GPU vs CPU; compare.
+Criterion: only the linked object is lit, and any difference against CPU is noise.
+
+**c) Everything else is a limitation, not a task:**
+- HIP-RT: gfx803 has no RT cores and this is out of reach; say so plainly in the
+  README.
+- Multi-GPU: there is no second card; the status is "not tested", and the README says
+  "officially one card".
+- Viewport interop (GL/Vulkan): not implemented, the viewport goes through a copy.
+  Before release, measure what it costs: the latency of a 1080p viewport update in
+  Rendered. If it comes in at ≤ ~200 ms, leave it as is and document it; move interop
+  into a separate spike (2–4 weeks) and keep it out of 1.0.
+
+**d) The matrix.** Update the table in `docs/08 §9` and `docs/11`: add
+baking/light linking rows and "not tested" statuses for multi-GPU.
+
+Estimate: 5–7 h.
+
+---
+
+## 8. Z7. Pinning the kernel to the Blender version
+
+Today Cycles looks for `lib/kernel_gfx803.fatbin.zst` by a fixed name
+(`device_impl.cpp:249`) and **does not check** either the version or the source hash. A
+kernel from a different Blender loads silently and puts garbage into `KernelGlobals`.
+
+**a) Metadata at build time.** `build_kernel.py` writes `<out>.meta.json` next to the
+`.fatbin.zst`:
 ```json
 { "blender_version": "5.3.0", "blender_dir": "5.3", "arch": "gfx803",
   "built": "2026-12-08T12:00:00", "toolchain": "hipcc+clang17",
   "source_files": 1234, "source_bytes": 45678901 }
 ```
-Версия берётся из `VersionInfo` `blender.exe` (тот же источник, что у установщика
-— `cyclesrx.ps1:167`), чтобы строки совпадали буквально.
+The version comes from the `VersionInfo` of `blender.exe` (the same source the
+installer uses, `cyclesrx.ps1:167`), so the strings match literally.
 
-**b) Проверка в установщике** (до копирования файлов):
-- версия совпала → ставим;
-- **хеш `blender.exe`** из меты не совпал → жёлтое предупреждение «blender.exe
-  изменён после сборки ядра (похоже, Steam обновил Blender)» — это ловит
-  подмену 5.3.0 → 5.3.1, у которых `FileVersion` одинаковая («5.3»);
-- отличается только patch-уровень (5.3.0 → 5.3.1) → жёлтое предупреждение +
-  обязательный пробный рендер;
-- отличается minor/major → отказ с текстом «ядро собрано для 5.3.0, у вас 5.4.0;
-  пересоберите: `python build_kernel.py --blender ...`, ~8 мин» и код возврата 2.
-  Флаг `-Force` — для того, кто понимает, что делает.
+**b) Check in the installer** (before any files are copied):
+- the version matched → install;
+- the **`blender.exe` hash** from the metadata does not match → yellow warning
+  "blender.exe changed after the kernel was built (Steam probably updated Blender)",
+  which is what catches the 5.3.0 → 5.3.1 swap where `FileVersion` is identical
+  ("5.3");
+- only the patch level differs (5.3.0 → 5.3.1) → yellow warning plus a mandatory
+  trial render;
+- the minor/major version differs → refuse with the text "the kernel was built for
+  5.3.0, you have 5.4.0; rebuild with `python build_kernel.py --blender ...`, ~8 min"
+  and return code 2. The `-Force` flag is for someone who knows what they are doing.
 
-**c) Поставка нескольких ядер.** `files/kernels/<version>/kernel_gfx803.fatbin.zst`
-+ `index.json`; `package.py` собирает комплект под поддерживаемые версии
-(сейчас — 5.3.x). Установщик берёт подходящее; если нет — предупреждение и
+**c) Shipping several kernels.** `files/kernels/<version>/kernel_gfx803.fatbin.zst`
+plus `index.json`; `package.py` assembles a set for the supported versions (5.3.x
+today). The installer picks the matching one; if there is none, warn and offer
 `-Rebuild`.
 
-**d) `-Rebuild`.** Если на машине есть тулчейн (`CYCLESRX_ROOT` + HIP SDK 5.7 +
-`zstd_compress.exe`), установщик сам вызывает `build_kernel.py` (~8 мин) и
-продолжает установку. Если тулчейна нет — сообщение с инструкцией и ссылкой на
-`docs/06`. Автоматическую пересборку «по факту наличия исходников» не делаем:
-без clang 17 она всё равно не сработает, а пользователю нужен предсказуемый
-исход.
+**d) `-Rebuild`.** If the machine has a toolchain (`CYCLESRX_ROOT` + HIP SDK 5.7 +
+`zstd_compress.exe`), the installer calls `build_kernel.py` itself (~8 min) and
+continues the installation. Without a toolchain it prints a message with instructions
+and a link to `docs/06`. An automatic rebuild "because the sources happen to be there"
+is not something we do: without clang 17 it will not work anyway, and the user needs a
+predictable outcome.
 
-**e) После обновления Blender.** В README установщика — явный шаг: «обновили
-Blender — запустите установщик заново». Плюс `selftest.py` проверяет наличие
-ядра и совпадение меты, а не только факт рендера.
+**e) After a Blender update.** The installer README gets an explicit step: "you
+updated Blender, so run the installer again". Plus `selftest.py` checks that the
+kernel exists and the metadata matches, not merely that a render happened.
 
-Оценка: 6–8 ч.
-
----
-
-## 9. З8. Мелочи
-
-**a) `CYCLESRX_HIP_EMU_PREFIX`: вывести из поставки.** Эксперимент §3.2f показал,
-что стабильности она не даёт (9/24), паритет не проверялся, а в шиме это лишний
-код. Решение для 1.0: убрать из рабочей конфигурации и документации, оставить в
-репозитории как диагностический флаг (проверка гипотезы про `prefix_sum`).
-Если когда-нибудь понадобится как рабочий режим — сначала паритет (побайтовое
-совпадение картинок), потом включение.
-
-**b) `viewport_check.py`: splash на скриншоте.** Сейчас Esc посылается, но не
-долетает. Заменить на: перечислить все top-level окна процесса Blender
-(`EnumWindows` + `GetWindowThreadProcessId`), отправить `WM_KEYDOWN`/`WM_KEYUP`
-VK_ESCAPE каждому, подождать 0,3 с, проверить скриншотом, что splash исчез
-(до 5 попыток). Если не вышло — снимать область 3D-вьюпорта и помечать кадр
-`splash=1`, не ломая функциональную проверку (`Rendered + GPU + 16 samples`
-подтверждается и без картинки). Критерий: 5/5 прогонов без splash.
-
-**Статус 11.12.2026:** сделано и проверено — `splash=0` с 5 попыток Esc,
-вьюпорт `Layout/RENDERED`, device=GPU, 16 spp; после прогона драйвер в
-`Status: OK`, перезагрузка не понадобилась. Повторять 5 раз не стали: GUI-путь
-на этой машине исторически роняет драйвер в Code 31, одного чистого прогона
-достаточно для подтверждения.
-
-**c) Документы.**
-- `IMPLEMENTED.md`: переписать статус стабильности (хук), standalone (шим),
-  добавить карту документов и текущую статистику; сейчас он «на 1 декабря».
-- `package.py` (README в комплекте, строки 79–86): убрать «падает ~50 %» как
-  текущее состояние; `Render-Retry.cmd` — оставить как аварийный путь, но не
-  как основной.
-- `docs/08 §3.1, §4.3, §9` и `docs/11 §13.8`: отметить, что обход найден,
-  оставшиеся ограничения — только версия драйвера.
-- `tools/cyclesrx/README.md`: добавить `amdhip64.dll` (HIP5-вариант), переменные
-  `CYCLESRX_HIP_HOOK_OFFSET` и `CYCLESRX_HIP_CLIENT_API`.
-- Новый `CHANGELOG.md` шима: версия, что менялось, на каком драйвере проверено.
-
-**d) Чистка.** `build/hip/bin/amdhip64_6.dll` (копия драйвера) — удалить;
-добавить проверку в `package.py`, что в комплект не попадают посторонние
-`amdhip64_*.dll`.
-
-Оценка: 7–9 ч.
+Estimate: 6–8 h.
 
 ---
 
-## 10. Порядок работ
+## 9. Z8. Odds and ends
 
-| День | Что | Параллельно |
+**a) `CYCLESRX_HIP_EMU_PREFIX`: drop it from the package.** The experiment in §3.2f
+showed it buys no stability (9/24), parity was never checked, and it is extra code in
+the shim. The 1.0 decision: remove it from the working configuration and from the
+documentation, keep it in the repository as a diagnostic flag (for testing the
+`prefix_sum` hypothesis). If it is ever wanted as a working mode, parity first
+(byte-identical images), then enable it.
+
+**b) `viewport_check.py`: the splash on the screenshot.** Esc is sent today but never
+arrives. Replace that with: enumerate every top-level window of the Blender process
+(`EnumWindows` + `GetWindowThreadProcessId`), send `WM_KEYDOWN`/`WM_KEYUP` VK_ESCAPE
+to each one, wait 0.3 s, then check by screenshot that the splash is gone (up to 5
+attempts). If that fails, capture the 3D viewport area and mark the frame `splash=1`
+without breaking the functional check (`Rendered + GPU + 16 samples` can be confirmed
+without the picture too). Criterion: 5/5 runs with no splash.
+
+**Status 11.12.2026:** done and checked, `splash=0` after 5 Esc attempts, viewport
+`Layout/RENDERED`, device=GPU, 16 spp; the driver was in `Status: OK` after the run
+and no reboot was needed. We did not repeat it 5 times: the GUI path on this machine
+has a history of dropping the driver into Code 31, and one clean run is enough
+confirmation.
+
+**c) Documents.**
+- `IMPLEMENTED.md`: rewrite the stability status (hook) and standalone (shim), add a
+  document map and the current statistics; right now it is "as of 1 December".
+- `package.py` (the README in the package, lines 79–86): remove "crashes ~50 %" as
+  the current state; keep `Render-Retry.cmd` as an emergency route rather than the
+  main one.
+- `docs/08 §3.1, §4.3, §9` and `docs/11 §13.8`: note that the workaround was found
+  and the remaining limitations are down to the driver version.
+- `tools/cyclesrx/README.md`: add `amdhip64.dll` (the HIP5 variant) and the
+  `CYCLESRX_HIP_HOOK_OFFSET` and `CYCLESRX_HIP_CLIENT_API` variables.
+- A new shim `CHANGELOG.md`: version, what changed, which driver it was checked on.
+
+**d) Cleanup.** `build/hip/bin/amdhip64_6.dll` (the driver copy) gets deleted; add a
+check to `package.py` that no stray `amdhip64_*.dll` ends up in the package.
+
+Estimate: 7–9 h.
+
+---
+
+## 10. Order of work
+
+| Day | What | In parallel |
 |---|---|---|
-| 1 | З1: пересборка на HIP6 + шим (1–2 ч); З2: сканер, статус | — |
-| 2 | З2: установщик, `hook_probe.py` | — |
-| 3 | З5: 300 процессов; З7: метаданные ядра | 300 запусков (~40 мин) |
-| 4 | З7: проверка в установщике; З8a: вывод `EMU_PREFIX` из поставки | ночь: GUI-соак + замер утечки |
-| 5 | З6: baking + light linking; З3: диагностический комплект | — |
-| 6 | З8b/c: splash, документы; финальные прогоны; `dist` | — |
+| 1 | Z1: rebuild on HIP6 + shim (1–2 h); Z2: scanner, status | none |
+| 2 | Z2: installer, `hook_probe.py` | none |
+| 3 | Z5: 300 processes; Z7: kernel metadata | 300 runs (~40 min) |
+| 4 | Z7: check in the installer; Z8a: drop `EMU_PREFIX` from the package | overnight: GUI soak + leak measurement |
+| 5 | Z6: baking + light linking; Z3: diagnostic kit | none |
+| 6 | Z8b/c: splash, documents; final runs; `dist` | none |
 
-Правило: всё, что ждёт стенда (серии, соаки), ставить в фон и не блокироваться
-на них. З1 и З2 трогают один файл — делать последовательно, одним набором
-коммитов.
+Rule: anything that waits on the bench (series, soaks) goes to the background and
+does not block. Z1 and Z2 touch the same file, so do them in sequence with one set of
+commits.
 
 ---
 
-## 11. Что осознанно не делаем в 1.0
+## 11. What we deliberately do not do in 1.0
 
-| Пункт | Почему | Что говорим пользователю |
+| Item | Why | What we tell the user |
 |---|---|---|
-| HIP-RT | у gfx803 нет RT-ядер, кода не существует | «аппаратного ускорения трассировки на Polaris нет; используется программный BVH» |
-| Мульти-GPU | нет второй карты для проверки | «официально одна карта; распределение тайлов не тестировалось» |
-| Вьюпортный interop (GL/Vulkan) | **проверен 12.12**: runtime работает, но включён апстримом `return false` | «включение — `CYCLESRX_HIP_GL_INTEROP=1` в пересобранном Blender; цена копии измерена: 4,4 мс на кадр 1080p против 0,03 мс у interop» |
-| GPU-денойз | OIDN HIP-плагин знает только gfx902/909/90c и RDNA+ (в DLL прошиты архитектуры, строки «unsupported HIP device architecture»); gfx803 в списке нет | «денойз на CPU (OIDN), это штатный путь; флаг GPU-денойза тихо откатывается на CPU» |
-| Автопересборка ядра | требует clang 17 и SDK на машине пользователя | «`-Rebuild` при наличии тулчейна, иначе — инструкция» |
-| Драйверы, отличные от 10.0.3584.0 | хук не проверен | «работает с предупреждением; пришлите версию — добавим в таблицу» |
+| HIP-RT | gfx803 has no RT cores, the code does not exist | "there is no hardware ray tracing acceleration on Polaris; the software BVH is used" |
+| Multi-GPU | no second card to check with | "officially one card; tile distribution was not tested" |
+| Viewport interop (GL/Vulkan) | **checked 12.12**: the runtime works, but upstream ships a `return false` | "turn it on with `CYCLESRX_HIP_GL_INTEROP=1` in a rebuilt Blender; the copy cost is measured: 4.4 ms per 1080p frame against 0.03 ms with interop" |
+| GPU denoise | the OIDN HIP plugin only knows gfx902/909/90c and RDNA+ (the architectures are baked into the DLL, hence the "unsupported HIP device architecture" lines); gfx803 is not on the list | "denoise runs on CPU (OIDN), which is the standard path; the GPU denoise flag quietly falls back to CPU" |
+| Kernel auto-rebuild | needs clang 17 and the SDK on the user's machine | "`-Rebuild` when a toolchain is present, instructions otherwise" |
+| Drivers other than 10.0.3584.0 | the hook is not verified | "works with a warning; send us the version and we add it to the table" |
 
 ---
 
-## 12. Чек-лист релиза
+## 12. Release checklist
 
-- [x] R1: **300/300 процессов, 0 падений, 0 падений на выходе** (1657 с, JSON в
+- [x] R1: **300/300 processes, 0 crashes, 0 crashes on exit** (1657 s, JSON in
       `bench/stability_300.json`).
-- [x] R2: 8-часовой соак **без GUI** (`soak_headless.py`): **96/96 рендеров,
-      0 падений**; GUI-вариант на этой машине недоступен (WGL → Code 31, §4).
-- [x] R3: standalone **100/100**, все с первой попытки (ретраи не понадобились).
-- [x] R4: утечка **измерена**: +44 МБ/ч, 3072 пропуска за 8 ч (≈123 КБ/пропуск);
-      контроль на CPU — 0 МБ/ч. Порог пересмотрен: для 1–2-часового рендера это
-      +100 МБ, документировано; полное устранение — спайк C.
-- [x] R5: `hook.status` пишется; установщик предупреждает; при отказе хука —
-      честное сообщение без обещаний «деградации»; E2E-установка дала `hook=on`.
-- [x] R6: установщик отказывает на чужой версии Blender (5.4 → код 2, `-Force`
-      обходит), patch-уровень — предупреждение; `-Rebuild` — документирован,
-      встроен как инструкция (без тулчейна у пользователя).
-- [x] R7: baking — diff 0.0000; light linking — mean 0.0027, куб освещён,
-      сфера тёмная; тени — diff 0.0000; процедурные текстуры (7 узлов) — mean 3e-6;
-      объёмы при 128–512 spp — GPU в 2,0–3,0× быстрее CPU.
-- [x] R8: исторические разделы `docs/08 §3.1/§3.3`, `docs/10`, `docs/11 §13.8–13.9`,
-      `IMPLEMENTED.md` и README комплекта помечены «до хука»/«без шима»; текущее
-      состояние — 300/300 без падений. Финальная вычитка — 11 декабря.
-- [x] Тени на gfx803: исправлено 11 декабря (`0006` + `0007`); `verify_features.py
-      --only-shadow` — новая проверка, `diff max=0.0000`; полный прогон 16/16 OK,
-      GPU совпадает с CPU (max 0.0196 = прежний паритет), `light_linking` больше
-      не валится.
-- [x] `dist/CyclesRX` собран и установлен на реальный Blender (E2E: мета 5.3,
-      установка, пробный рендер с 1-й попытки, `hook=on`); `-Revert` не гонялся.
-- [x] `CHANGELOG.md` шима: версия, драйвер, что проверено.
+- [x] R2: 8-hour soak **without a GUI** (`soak_headless.py`): **96/96 renders,
+      0 crashes**; the GUI variant is not available on this machine (WGL → Code 31,
+      §4).
+- [x] R3: standalone **100/100**, all on the first attempt (no retries needed).
+- [x] R4: the leak is **measured**: +44 MB/h, 3072 skips in 8 h (≈123 KB per skip);
+      the CPU control gives 0 MB/h. The threshold was revised: for a 1–2-hour render
+      this is +100 MB, and that is documented; full removal is spike C.
+- [x] R5: `hook.status` is written; the installer warns; when the hook refuses, the
+      message is honest and promises no "degradation"; the E2E install produced
+      `hook=on`.
+- [x] R6: the installer refuses a foreign Blender version (5.4 → code 2, `-Force`
+      overrides), the patch level gets a warning; `-Rebuild` is documented and wired
+      in as instructions (no toolchain on the user's machine).
+- [x] R7: baking, diff 0.0000; light linking, mean 0.0027, cube lit, sphere dark;
+      shadows, diff 0.0000; procedural textures (7 nodes), mean 3e-6; volumes at
+      128–512 spp, GPU 2.0–3.0× faster than CPU.
+- [x] R8: the historical sections `docs/08 §3.1/§3.3`, `docs/10`, `docs/11
+      §13.8–13.9`, `IMPLEMENTED.md` and the package README are marked "before the
+      hook"/"without the shim"; the current state is 300/300 with no crashes. Final
+      proofread on 11 December.
+- [x] Shadows on gfx803: fixed 11 December (`0006` + `0007`); `verify_features.py
+      --only-shadow` is a new check, `diff max=0.0000`; the full run came out 16/16
+      OK, GPU matches CPU (max 0.0196, the earlier parity), `light_linking` no longer
+      fails.
+- [x] `dist/CyclesRX` built and installed onto a real Blender (E2E: metadata 5.3,
+      install, trial render on the 1st attempt, `hook=on`); `-Revert` was not run.
+- [x] Shim `CHANGELOG.md`: version, driver, what was checked.
 
 ---
 
-## 13. Что осталось после 1.0 и чем это кончилось
+## 13. What was left after 1.0 and how it turned out
 
-В списке было шесть пунктов. Ниже — что проверили, чем это подтверждено и что
-осталось за пределами этой итерации.
+The list had six items. Below: what got checked, what confirms it, and what stays
+outside this iteration.
 
-### 13.1. Вьюпортный interop
+### 13.1. Viewport interop
 
-Оценка «день на проверку» оказалась верной, «2–4 недели на доводку» — нет:
-писать свой путь через PBO не нужно, код в Cycles уже есть. Проверка
-(`tools/cyclesrx/interop_probe.py`: скрытое окно, WGL-контекст на том же
-GL-драйвере, что у Blender) дала такие числа:
+The "a day to check" estimate was right, the "2–4 weeks to finish" one was not: there
+is no need to write our own PBO path, the code already exists in Cycles. The check
+(`tools/cyclesrx/interop_probe.py`: a hidden window, a WGL context on the same GL
+driver Blender uses) produced these numbers:
 
-| Проверка | Результат |
+| Check | Result |
 |---|---|
 | `hipGLGetDevices` | `rc=0`, count=1, device 0 |
-| `hipGraphicsGLRegisterBuffer` (VBO 16 МБ) | ok |
-| map → pointer → unmap | ok, ptr `0x404000000`, size 16 МБ |
-| данные GPU → GL | `hipMemsetD32(0xA5A5A5A5)` виден в буфере, расхождений 0 |
-| данные GL → GPU | `glBufferSubData(1,2,3,4)` виден через `hipMemcpy` D2H |
-| стабильность | 300/300 циклов, 0 ошибок |
-| `RegisterImage` + `SubResourceGetMappedArray` | ok, текстурный путь тоже живой |
-| кадр 1920×1080 RGBA (7,9 МБ) | копия D2H+H2D 4,3–4,8 мс, map+ptr+unmap 0,03 мс |
+| `hipGraphicsGLRegisterBuffer` (VBO 16 MB) | ok |
+| map → pointer → unmap | ok, ptr `0x404000000`, size 16 MB |
+| data GPU → GL | `hipMemsetD32(0xA5A5A5A5)` visible in the buffer, 0 mismatches |
+| data GL → GPU | `glBufferSubData(1,2,3,4)` visible through `hipMemcpy` D2H |
+| stability | 300/300 cycles, 0 errors |
+| `RegisterImage` + `SubResourceGetMappedArray` | ok, the texture path is alive too |
+| 1920×1080 RGBA frame (7.9 MB) | D2H+H2D copy 4.3–4.8 ms, map+ptr+unmap 0.03 ms |
 
-Вьюпорт всё равно копирует кадр, потому что апстрим закрыл этот путь одной
-строкой. В `HIPDevice::should_use_graphics_interop` для OPENGL стоит
-`return false` со ссылкой на баг драйвера 21.40 (#92972,
-`work/cycles/src/device/hip/device_impl.cpp:939`). Код регистрации под гейтом
-живой, а Blender отдаёт туда PBO (`GPU_pixel_buffer_get_native_handle`,
-`display_driver.cpp:626`), а это как раз то, что принимает
-`hipGraphicsGLRegisterBuffer`.
+The viewport still copies the frame, because upstream closed that path with a single
+line. In `HIPDevice::should_use_graphics_interop` for OPENGL there is a `return false`
+that cites driver bug 21.40 (#92972,
+`work/cycles/src/device/hip/device_impl.cpp:939`). The registration code under the
+gate is alive, and Blender hands it a PBO (`GPU_pixel_buffer_get_native_handle`,
+`display_driver.cpp:626`), which is exactly what `hipGraphicsGLRegisterBuffer` takes.
 
-Снял гейт под переменную `CYCLESRX_HIP_GL_INTEROP=1` (патч
-`0008-hip-gl-interop-optin.patch`), проверил, что патч собирается и линкуется.
+I removed the gate and made it conditional on the `CYCLESRX_HIP_GL_INTEROP=1` variable
+(patch `0008-hip-gl-interop-optin.patch`), then checked that the patch builds and
+links.
 
-Пересобирать Blender для этого не понадобилось. В 5.3 функция скомпилирована
-как «всегда false»: апстримный возврат стоит до определения устройства, и MSVC
-выбросил мёртвый код, от функции осталось 0x4E байт. Скрипт
-`tools/cyclesrx/patch_blender_interop.py` находит её по сигнатуре и ставит стаб:
+Rebuilding Blender for this turned out to be unnecessary. In 5.3 the function is
+compiled as "always false": the upstream return sits before the device check, MSVC
+threw the dead code away, and 0x4E bytes of the function are left. The script
+`tools/cyclesrx/patch_blender_interop.py` finds it by signature and writes a stub:
 
 ```asm
 cmp dword ptr [rdx], 1     ; GraphicsInteropDevice::type == OPENGL ?
@@ -726,138 +740,140 @@ ret
 ret
 ```
 
-Откат в одну команду (`--revert`, копия `blender.exe.cyclesrx-orig`). Проверка
-видна в логе Cycles: было `Using naive GPU display update.`, стало
-`Using graphics interop GPU display update.`
+Reverting takes one command (`--revert`, with a `blender.exe.cyclesrx-orig` copy). The
+change shows up in the Cycles log: it used to say `Using naive GPU display update.`
+and now says `Using graphics interop GPU display update.`
 
-Дальше вылезли две вещи, которых в оценке не было.
+Then two things surfaced that were not in the estimate.
 
-Первая: Blender 5.3 на этой машине запускается на Vulkan-бэкенде
-(`gpu.platform.backend_type_get()` возвращает `VULKAN`). В Cycles ветка `VULKAN`
-для HIP помечена TODO, поэтому гейт открыт, а интеропа нет. С
-`--gpu-backend opengl` путь включается.
+First: Blender 5.3 on this machine starts on the Vulkan backend
+(`gpu.platform.backend_type_get()` returns `VULKAN`). In Cycles the `VULKAN` branch
+for HIP is marked TODO, so the gate is open but there is no interop. With
+`--gpu-backend opengl` the path turns on.
 
-Вторая: и там регистрация не проходит. Шим теперь пишет interop-вызовы в
-журнал, и виден ровно один: `hipGraphicsGLRegisterBuffer(buf=42 flags=0) -> rc=1`.
-Тот же вызов из `interop_probe.py` на том же драйвере работает и с обычным
-буфером, и с immutable (`glBufferStorage`), и даже из другого потока без
-current-контекста. Значит рантайм не при чём, драйвер не принимает именно тот
-ресурс, который отдаёт `GPU_pixel_buffer_get_native_handle`.
+Second: even there the registration does not go through. The shim now logs interop
+calls, and exactly one shows up: `hipGraphicsGLRegisterBuffer(buf=42 flags=0) ->
+rc=1`. The same call from `interop_probe.py` on the same driver works with an ordinary
+buffer, with an immutable one (`glBufferStorage`), and even from another thread with
+no current context. So the runtime is not the problem; the driver rejects exactly the
+resource that `GPU_pixel_buffer_get_native_handle` hands over.
 
-Итог: гейт снят и проверен, цена interop измерена, но вьюпорт получит его
-только после правки на стороне Blender — валидный GL-буфер плюс OpenGL-бэкенд.
-Оценка «2–4 недели» остаётся, только теперь она про конкретную точку.
+Bottom line: the gate is removed and checked, the interop cost is measured, but the
+viewport only gets it after a fix on Blender's side, namely a valid GL buffer plus the
+OpenGL backend. The "2–4 weeks" estimate stands, except now it is about one specific
+spot.
 
-### 13.2. CI: сборка ядра под новые версии Blender
+### 13.2. CI: building the kernel for new Blender versions
 
-`tools/cyclesrx/ci/kernel_job.py` плюс `.github/workflows/kernel-gfx803.yml` и
-`tools/cyclesrx/ci/README.md`. Джоба делает весь цикл: находит `blender.exe` и
-исходники Cycles, сверяет мету (версия, sha256 exe, число и объём файлов),
-собирает ядро через `build_kernel.py`, ставит его в `lib` и шим рядом с
-`blender.exe`, гоняет `verify_features.py` внутри Blender, пакует комплект и
-пишет `manifest.json` с sha256 ядра, списком патчей и результатами проверок.
+`tools/cyclesrx/ci/kernel_job.py` plus `.github/workflows/kernel-gfx803.yml` and
+`tools/cyclesrx/ci/README.md`. The job runs the whole cycle: it finds `blender.exe`
+and the Cycles sources, verifies the metadata (version, exe sha256, file count and
+size), builds the kernel through `build_kernel.py`, installs it into `lib` along with
+the shim next to `blender.exe`, runs `verify_features.py` inside Blender, packs the
+bundle and writes `manifest.json` with the kernel sha256, the patch list and the check
+results.
 
-Полный прогон `--force` на этой машине занял 453,6 с. Ядро получилось
-`sha256 cd2926aa76e3…` — байт в байт то же, что лежало в эталонном комплекте.
-То есть сборка из исходников Blender плюс патчи воспроизводит прежнее ядро, а
-не что-то похожее. `shadow_direct` и `cryptomatte` прошли.
+A full `--force` run on this machine took 453.6 s. The kernel came out
+`sha256 cd2926aa76e3…`, byte for byte what was in the reference bundle. So a build
+from Blender sources plus the patches reproduces the earlier kernel, not something
+that merely resembles it. `shadow_direct` and `cryptomatte` passed.
 
-Первый прогон нашёл четыре дефекта в самой джобе, все исправлены.
+The first run found four defects in the job itself. All four are fixed.
 
-Ядро собиралось без kernel-патчей: `build_kernel.py` компилировал исходники
-Blender как есть, а фиксы теней (`0006`/`0007`) и объёмов (`0005`) лежат в
-`patches/cycles-gfx803/`. Отсюда `shadow_direct=FAIL` (mean 0.214) на свежем
-ядре. Теперь `build_kernel.py --patches auto` копирует исходники в
-`build/tmp/kernel-src` и накладывает патчи из `src/kernel/`, падая с ошибкой,
-если патч не лёг.
+The kernel was building without the kernel patches: `build_kernel.py` compiled the
+Blender sources as they were, while the shadow fixes (`0006`/`0007`) and the volume
+fix (`0005`) live in `patches/cycles-gfx803/`. Hence `shadow_direct=FAIL` (mean 0.214)
+on a fresh kernel. Now `build_kernel.py --patches auto` copies the sources into
+`build/tmp/kernel-src` and applies the patches from `src/kernel/`, failing with an
+error if a patch does not apply.
 
-С `git apply` отдельная история: наши патчи в LF, исходники Blender в CRLF, а
-внутри рабочего дерева git трактует пути от корня репозитория и молча
-пропускает несовпавшие. Команда возвращает 0, файлы не меняются. Поэтому
-накладыватель свой (`apply_unified_patch`), сверен с `patch -p2 -l -N`:
-результат побайтово совпал на всех трёх патчах.
+`git apply` is a story of its own: our patches are LF, the Blender sources are CRLF,
+and inside a working tree git resolves paths from the repository root and silently
+skips the ones that do not match. The command returns 0 and the files stay unchanged.
+So the applier is our own (`apply_unified_patch`), cross-checked against
+`patch -p2 -l -N`: the result matched byte for byte on all three patches.
 
-Мета выходила с `blender_version: unknown`, потому что сборка вызывалась только
-с `--source`. Теперь передаётся и `--blender`.
+The metadata came out as `blender_version: unknown` because the build was only
+invoked with `--source`. Now `--blender` is passed as well.
 
-`verify_features.py` принимает один `--only-*` за запуск, второй флаг молча
-терялся. Джоба гоняет каждую проверку отдельным процессом Blender.
+`verify_features.py` accepts one `--only-*` per run, and the second flag was silently
+lost. The job now runs each check in its own Blender process.
 
-Плюс не собирался zip: `package.py` делает каталог, архив теперь добавляет
-джоба.
+The zip was not being built either: `package.py` produces the directory, and the job
+now adds the archive.
 
 ### 13.3. Cryptomatte
 
-Добавил `verify_features.py --only-cryptomatte`, проверка входит и в полный
-прогон. Сцена с кубом и сферой, пасс `use_pass_cryptomatte_object`, компоузер
-`CryptomatteV2(source='RENDER', matte_id=<имя>)`, мат пишется в PNG.
+Added `verify_features.py --only-cryptomatte`, and the check is part of the full run
+as well. Scene with a cube and a sphere, the `use_pass_cryptomatte_object` pass,
+compositor `CryptomatteV2(source='RENDER', matte_id=<name>)`, the matte written to
+PNG.
 
-Мат не пустой: mean 0.2131 у куба и 0.1735 у сферы. GPU и CPU дают
-`diff max=0.0000`. Маты не пересекаются, overlap 0.0000 %. Полный прогон
-`verify_features.py` — 18 проверок, `CYCLESRX_RESULT: OK`.
+The matte is not empty: mean 0.2131 on the cube and 0.1735 on the sphere. GPU and CPU
+give `diff max=0.0000`. The mattes do not overlap, overlap 0.0000 %. The full
+`verify_features.py` run is 18 checks, `CYCLESRX_RESULT: OK`.
 
-### 13.4. OCIO в standalone CLI
+### 13.4. OCIO in the standalone CLI
 
-В `oiio_output_driver.cpp` стоял `TODO: use OpenColorIO view transform if
-available` и гамма 1/2.2 для нелинейных форматов. Не работало ни то, ни другое:
-в `detect_known_colorspace()` всегда передавался `is_float=true`, а параметр
-`file_format` в этой версии игнорируется (`util/colorspace.cpp:300`). Функция
-возвращала `scene_linear`, и PNG писался сырыми линейными значениями. Это
-видно по цифрам: PNG совпадал с линейным EXR (`max=0.0020`, 8-битное
-квантование) и расходился с sRGB и гаммой на всех пикселях.
+`oiio_output_driver.cpp` carried `TODO: use OpenColorIO view transform if available`
+and gamma 1/2.2 for nonlinear formats. Neither worked: `detect_known_colorspace()`
+always passed `is_float=true`, and the `file_format` parameter is ignored in this
+version (`util/colorspace.cpp:300`). The function returned `scene_linear`, so the PNG
+was written with raw linear values. The numbers show it: the PNG matched the linear
+EXR (`max=0.0020`, 8-bit quantization) and differed from sRGB and from gamma on every
+pixel.
 
-Патч `0009-standalone-ocio-view-transform.patch`:
+Patch `0009-standalone-ocio-view-transform.patch`:
 
-* байтовые форматы (PNG/JPEG/BMP/TGA) определяются по `format_name()`, а не по
-  захардкоженному `is_float=true`;
-* для них применяется `DisplayViewTransform` из OCIO; конфиг берётся из
-  `CYCLESRX_OCIO_CONFIG` (например
-  `blender-test/5.3/datafiles/colormanagement/config.ocio`) и публикуется через
-  `OCIO::SetCurrentConfig`, иначе используется штатный `$OCIO`;
-* `CYCLESRX_OCIO=0` принудительно включает гамму, `CYCLESRX_OCIO_VIEW` и
-  `CYCLESRX_OCIO_DISPLAY` переопределяют view и display;
-* если конфига нет, остаётся гамма 1/2.2, а в лог пишется выбранный путь;
-* добавлена защита от «disabled»-конфига OCIO без цветовых пространств. Раньше
-  обращение к `scene_linear` в нём давало null и роняло запись в ноль байт.
+* byte formats (PNG/JPEG/BMP/TGA) are detected through `format_name()` rather than a
+  hardcoded `is_float=true`;
+* they go through OCIO's `DisplayViewTransform`; the config comes from
+  `CYCLESRX_OCIO_CONFIG` (for example
+  `blender-test/5.3/datafiles/colormanagement/config.ocio`) and is published through
+  `OCIO::SetCurrentConfig`, otherwise the standard `$OCIO` is used;
+* `CYCLESRX_OCIO=0` forces gamma, and `CYCLESRX_OCIO_VIEW` and
+  `CYCLESRX_OCIO_DISPLAY` override the view and the display;
+* without a config, gamma 1/2.2 stays and the chosen path is written to the log;
+* added a guard against a "disabled" OCIO config with no color spaces. Reaching for
+  `scene_linear` in one used to return null and write a zero-byte file.
 
-Проверка на одной сцене (320×200, 16 spp):
+Check on one scene (320×200, 16 spp):
 
-| Сравнение | max | mean | пикселей > 1.5/255 |
+| Comparison | max | mean | pixels > 1.5/255 |
 |---|---|---|---|
-| PNG (OCIO, view `Standard`) против `srgb(EXR)` | 0.0020 | 0.00102 | 0.00 % |
-| PNG (OCIO) против `gamma(EXR)` | 0.0187 | 0.00546 | 39.25 % |
-| PNG (`CYCLESRX_OCIO=0`) против `gamma(EXR)` | 0.0020 | 0.00106 | 0.00 % |
-| PNG (`CYCLESRX_OCIO=0`) против `srgb(EXR)` | 0.0190 | 0.00528 | 39.25 % |
+| PNG (OCIO, view `Standard`) against `srgb(EXR)` | 0.0020 | 0.00102 | 0.00 % |
+| PNG (OCIO) against `gamma(EXR)` | 0.0187 | 0.00546 | 39.25 % |
+| PNG (`CYCLESRX_OCIO=0`) against `gamma(EXR)` | 0.0020 | 0.00106 | 0.00 % |
+| PNG (`CYCLESRX_OCIO=0`) against `srgb(EXR)` | 0.0190 | 0.00528 | 39.25 % |
 
-OCIO-путь даёт ровно sRGB-кривую в пределах 8-битного квантования, гамма-путь
-даёт ровно гамму 2.2, и ветки различимы на 39 % пикселей. EXR остаётся
-линейным.
+The OCIO path gives exactly the sRGB curve within 8-bit quantization, the gamma path
+gives exactly gamma 2.2, and the two branches differ on 39 % of pixels. EXR stays
+linear.
 
-Поведение поменялось: standalone-рендеры в PNG и JPEG теперь display-referred,
-раньше были линейными. Сравнения GPU с CPU не страдают, оба проходят один и
-тот же путь, но абсолютные значения в старых PNG другие. Без
-`CYCLESRX_OCIO_CONFIG` включается гамма 1/2.2, то есть то, что в апстриме и
-задумывали.
+Behaviour changed: standalone renders to PNG and JPEG are display-referred now, where
+they used to be linear. GPU versus CPU comparisons are unaffected since both take the
+same path, but the absolute values in older PNGs are different. Without
+`CYCLESRX_OCIO_CONFIG` gamma 1/2.2 kicks in, which is what upstream intended.
 
-### 13.5. Мульти-GPU
+### 13.5. Multi-GPU
 
-`hipGetDeviceCount` на этой машине возвращает 1, второй карты нет. Код Cycles
-(device split, тайлы) не трогали, в README остаётся «официально одна карта».
-Закрыть пункт можно только на машине с двумя картами.
+`hipGetDeviceCount` returns 1 on this machine, there is no second card. The Cycles
+code (device split, tiles) was not touched, and the README still says "officially one
+card". The item can only be closed on a machine with two cards.
 
-### 13.6. Бандл-тулчейн в поставке
+### 13.6. A bundled toolchain in the package
 
-Пункт был альтернативой CI: положить clang 17, device-libs и STL, чтобы
-пользователь собирал ядро сам. После 13.2 необходимость отпала: ядро собирает
-раннер. Плюс остаются два минуса, которые никуда не делись: +200 МБ и лицензия
-AMD на перепаковку SDK. Решили не делать, `-Rebuild` у установщика остаётся для
-тех, у кого тулчейн уже есть.
+The item was an alternative to CI: ship clang 17, device-libs and the STL so the user
+builds the kernel themselves. After 13.2 the need is gone, the runner builds the
+kernel. Two downsides remain and did not go anywhere: +200 MB and AMD's license on
+repacking the SDK. We decided not to do it; the installer's `-Rebuild` stays for
+those who already have a toolchain.
 
-### 13.7. Таблица отпечатков драйверов
+### 13.7. Driver fingerprint table
 
-Хук привязан к `10.0.3584.0`. Для других сборок нужен либо их `amdhip64.dll`,
-либо готовый список смещений и сигнатур. Без чужих файлов сделано всё, что
-можно: сканер по 48-байтному отпечатку, статус-файл
-`%TEMP%\cyclesrx-hook.status` (`installed/match/offset/skipped/recovered`) и
-предупреждение установщика. Появится чужая сборка — строка в таблицу
-добавляется одной командой.
+The hook is pinned to `10.0.3584.0`. Other builds need either their `amdhip64.dll` or
+a ready list of offsets and signatures. Without foreign files we did everything that
+can be done: a scanner over a 48-byte fingerprint, a status file
+`%TEMP%\cyclesrx-hook.status` (`installed/match/offset/skipped/recovered`) and an
+installer warning. When a foreign build shows up, a row goes into the table with one
+command.

@@ -1,4 +1,4 @@
-"""Проба: сфера + точечный свет + камера (закрытый выпуклый объект)."""
+"""Probe: sphere + point light + camera (a closed convex object)."""
 import sys
 
 import bpy

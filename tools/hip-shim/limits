@@ -1,6 +1,6 @@
-/* Минимальный <limits> для device-компиляции через clang 17 без полного libc++.
- * Используется заголовками HIP (amd_math_functions.h: std::numeric_limits<T>::max()).
- * Только то, что реально нужно: целые (8/16/32/64) и float/double.
+/* Minimal <limits> for device compilation with clang 17 without a full libc++.
+  * Used by the HIP headers (amd_math_functions.h: std::numeric_limits<T>::max()).
+  * Only what is actually needed: integers (8/16/32/64) and float/double.
  */
 #pragma once
 

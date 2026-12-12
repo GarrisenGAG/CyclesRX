@@ -1,11 +1,11 @@
-/* Чтение раскладки hipDeviceProp_t версии HIP 5.x (драйверный amdhip64.dll 5.7).
- * Этот TU компилируется ТОЛЬКО с hipew5.h, чтобы имена/смещения полей были
- * именно те, что ожидает реальный рантайм. */
+/* Reads the hipDeviceProp_t layout of HIP 5.x (driver amdhip64.dll 5.7).
+ * This TU compiles ONLY with hipew5.h, so the field names and offsets are exactly
+ * the ones the real runtime expects. */
 #include <stddef.h>
 #include <string.h>
 
-/* hipew.h сам подтягивает hipew5.h при WITH_HIP_SDK_5 — это и есть раскладка
- * HIP 5.x, которую ожидает драйверный amdhip64.dll 5.7. */
+/* hipew.h pulls in hipew5.h when WITH_HIP_SDK_5 is set, and that is the HIP 5.x
+ * layout the driver amdhip64.dll 5.7 expects. */
 #define WITH_HIP_SDK_5 1
 #include "hipew.h"
 #include "rx_props.h"

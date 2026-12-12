@@ -1,4 +1,4 @@
-"""Печатает настройки сцены в стабильном виде — для сравнения двух .blend."""
+"""Print scene settings in a stable form so two .blend files can be compared."""
 import sys
 
 import bpy

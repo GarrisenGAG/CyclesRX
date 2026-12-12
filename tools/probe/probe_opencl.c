@@ -1,12 +1,12 @@
 /*
- * probe_opencl.c — разведка OpenCL-стека на этой машине (RX 580 2048SP / Polaris gfx803).
+ * probe_opencl.c: survey the OpenCL stack on this machine (RX 580 2048SP / Polaris gfx803).
  *
- * Зачем: Cycles до 2.93 рендерил через OpenCL. Чтобы понять, реален ли OpenCL-бекенд
- * на этой машине, нужно проверить, что драйверный рантайм (amdocl64.dll) вообще видит
- * GPU, какой у него OpenCL C, какие расширения, и умеет ли он КОМПИЛИРОВАТЬ и ИСПОЛНЯТЬ
- * вычислительные ядра. Скрипт грузит DLL напрямую (ICD-регистрация в реестре отсутствует).
+ * Why: Cycles up to 2.93 rendered through OpenCL. To see whether the OpenCL backend is
+ * usable on this machine, we check that the driver runtime (amdocl64.dll) even sees the
+ * GPU, which OpenCL C it offers, which extensions it has, and whether it can COMPILE and
+ * RUN compute kernels. The probe loads the DLL directly (no ICD entry in the registry).
  *
- * Сборка: см. build_probes.bat
+ * Build: see build_probes.bat
  */
 #define CL_TARGET_OPENCL_VERSION 300
 #define CL_USE_DEPRECATED_OPENCL_1_2_APIS
@@ -109,7 +109,7 @@ static const char *src =
 
 static void bench(cl_context ctx, cl_device_id dev, cl_command_queue q)
 {
-    printf("\n-- compile+run microbenchmark (проверка, что компилятор ядер живой) --\n");
+    printf("\n-- compile+run microbenchmark (checks that the kernel compiler is alive) --\n");
     cl_int err = 0;
     const char *opts = "";
     double t0 = now_ms();

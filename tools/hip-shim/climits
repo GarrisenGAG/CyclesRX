@@ -1,5 +1,5 @@
-/* Минимальный <climits> для device-компиляции (заглушка).
- * Полный стандарт не нужен: HIP-заголовкам хватает базовых макросов.
+/* Minimal <climits> for device compilation (stub).
+  * The full standard is not needed, the HIP headers only use the basic macros. */
  */
 #pragma once
 

@@ -1,7 +1,7 @@
-"""Бисекция сцены: какие объекты виноваты. Режимы:
+"""Scene bisection: which objects are to blame. Modes:
 
-  keepcam  — оставить камеру из файла, свет и куб создать заново
-  keepall  — оставить камеру и свет, куб создать заново
+  keepcam  keep the camera from the file, recreate light and cube
+  keepall  keep the camera and light, recreate the cube
 """
 import sys
 

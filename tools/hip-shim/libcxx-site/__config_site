@@ -1,5 +1,5 @@
-/* libc++ config_site для device-компиляции amdgcn (HIP).
- * Отключаем всё, что не нужно/невозможно на GPU. */
+/* libc++ config_site for device compilation of amdgcn (HIP).
+  * Everything that is not needed or impossible on the GPU is switched off. */
 #define _LIBCPP_HAS_NO_VENDOR_AVAILABILITY_ANNOTATIONS 1
 #define _LIBCPP_HAS_NO_THREADS 1
 #define _LIBCPP_HAS_NO_MONOTONIC_CLOCK 1

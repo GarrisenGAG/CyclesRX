@@ -1,4 +1,4 @@
-"""Собирает ту же сцену, что probe_cube.py (куб+свет+камера), и сохраняет .blend."""
+"""Build the same scene as probe_cube.py (cube, light, camera) and save the .blend."""
 import bpy
 from mathutils import Vector
 

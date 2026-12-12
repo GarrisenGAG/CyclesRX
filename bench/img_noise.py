@@ -1,4 +1,4 @@
-"""Оценить высокочастотный шум изображения (Laplacian на тёмных участках).
+"""Estimate high-frequency image noise (Laplacian over dark regions).
 
   img_noise.py a.png [b.png ...]
 """
@@ -13,7 +13,7 @@ for p in paths:
     w, h = img.size
     px = np.array(img.pixels[:], dtype=np.float32).reshape(h, w, 4)[:, :, :3]
     lum = 0.2126 * px[:, :, 0] + 0.7152 * px[:, :, 1] + 0.0722 * px[:, :, 2]
-    # высокочастотная составляющая: лапласиан 3x3
+    # high-frequency component: 3x3 Laplacian
     lap = (lum[:-2, 1:-1] + lum[2:, 1:-1] + lum[1:-1, :-2] + lum[1:-1, 2:]
            - 4.0 * lum[1:-1, 1:-1])
     dark = lum[1:-1, 1:-1] < 0.15

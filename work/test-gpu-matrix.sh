@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Полная проверка GPU-рендера всех тестовых сцен CyclesRX (gfx803/HIP).
-# Для каждой сцены — до 8 попыток (падения драйвера), затем отчёт.
+# Full GPU render check of every CyclesRX test scene (gfx803/HIP).
+# Each scene gets up to 8 attempts (driver crashes), then a report.
 set -u
 cd "$(dirname "$0")/.."
 EXE='build\hip\bin\cycles.exe'

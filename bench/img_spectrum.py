@@ -1,7 +1,7 @@
-"""Спектр участка изображения: ищем периодичность (дизеринг) vs белый шум.
+"""Spectrum of an image patch: look for periodicity (dithering) vs white noise.
 
   img_spectrum.py <in.png> <x> <y> <size>
-Координаты от левого верхнего угла.
+Coordinates are from the top left corner.
 """
 import sys
 
@@ -45,7 +45,7 @@ for i in idx:
     print("  peak fy=%d fx=%d (period %.1f px) amp=%.1f" % (fy - cy, fx - cy,
           n / max(1, abs(fy - cy) + abs(fx - cy)) if (fy != cy or fx != cy) else 0,
           float(flat[i])))
-# грубая ASCII-карта 24x24
+# coarse 24x24 ASCII map
 k = max(1, n // 24)
 for ry in range(0, n, k):
     row = ""

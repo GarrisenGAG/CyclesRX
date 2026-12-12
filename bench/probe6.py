@@ -1,5 +1,5 @@
-"""Проба: плоскость без shadow-visibility — проверка, что ложное попадание
-приходит именно от самой плоскости.
+"""Probe: plane without shadow-visibility, checking that the false hit
+comes from the plane itself.
 
   probe6.py <GPU|CPU> <out.png> <size> [light_z]
 """

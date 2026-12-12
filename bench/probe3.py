@@ -1,4 +1,4 @@
-"""Проба с настоящей отбрасываемой тенью: плоскость + сфера-заслонка + точечный свет.
+"""Probe with a real cast shadow: plane + blocker sphere + point light.
 
   probe3.py <GPU|CPU> <out.png> [blocker|noblocker]
 """

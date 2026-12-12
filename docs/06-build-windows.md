@@ -1,31 +1,31 @@
-# Сборка под Windows
+# Building on Windows
 
-> Статус: **инструкция, ещё не прогонялась целиком**. Проверено только то, что помечено
-> «проверено»: MSVC, CMake, Ninja, компиляция пробников. Полная сборка Cycles требует
-> скачать прекомпилированные библиотеки Blender (~1.5–2 ГБ) — это первый шаг P2.
+> Status: **instructions, not yet run end to end**. The only parts checked are the ones marked
+> "verified": MSVC, CMake, Ninja, compiling the probes. A full Cycles build needs
+> the precompiled Blender libraries downloaded (~1.5-2 GB), and that is the first step of P2.
 
-## 1. Что уже лежит в проекте
+## 1. What is already in the project
 
-| Инструмент | Путь | Статус |
+| Tool | Path | Status |
 |---|---|---|
-| CMake 4.5.1 | `tools/toolchain/cmake-4.5.1-windows-x86_64/bin/cmake.exe` | проверено |
-| Ninja 1.13.2 | `tools/toolchain/ninja/ninja.exe` | проверено |
-| LLVM/Clang 17.0.6 | `tools/toolchain/llvm17/bin/clang++.exe` | проверено (`clang version 17.0.6`) |
-| MSVC 14.52.37025 | `D:\VisualStudio\VC\Auxiliary\Build\vcvars64.bat` | проверено |
-| Windows SDK | `10.0.26100.0` | проверено |
-| HIP-заголовки 5.7 | `tools/third_party/hip-src/include` (+`amd_detail` из clr 5.7.1) | проверено |
-| OpenCL-заголовки | `tools/third_party/opencl-headers` | проверено |
-| git-lfs | 3.8.1, в PATH | проверено |
+| CMake 4.5.1 | `tools/toolchain/cmake-4.5.1-windows-x86_64/bin/cmake.exe` | verified |
+| Ninja 1.13.2 | `tools/toolchain/ninja/ninja.exe` | verified |
+| LLVM/Clang 17.0.6 | `tools/toolchain/llvm17/bin/clang++.exe` | verified (`clang version 17.0.6`) |
+| MSVC 14.52.37025 | `D:\VisualStudio\VC\Auxiliary\Build\vcvars64.bat` | verified |
+| Windows SDK | `10.0.26100.0` | verified |
+| HIP headers 5.7 | `tools/third_party/hip-src/include` (+`amd_detail` from clr 5.7.1) | verified |
+| OpenCL headers | `tools/third_party/opencl-headers` | verified |
+| git-lfs | 3.8.1, in PATH | verified |
 
-## 2. Окружение для сборки (bash → cmd)
+## 2. Build environment (bash → cmd)
 
-Терминал здесь — git-bash. `vcvars64.bat` — это cmd-скрипт, поэтому все сборки идут через
+The terminal here is git-bash. `vcvars64.bat` is a cmd script, so all builds go through
 
 ```bash
 MSYS2_ARG_CONV_EXCL='*' cmd.exe /c "C:\path\to\build.bat"
 ```
 
-Шаблон bat-файла (см. рабочий пример `tools/probe/build_probes.bat`):
+A bat file template (see the working example `tools/probe/build_probes.bat`):
 
 ```bat
 @echo off
@@ -38,17 +38,17 @@ cd /d "%~dp0"
 
 ## 3. Cycles standalone
 
-Важно: в скачанном tarball `lib/` — пустые каталоги (библиотеки в git-lfs, в архив не
-попадают). Поэтому либо клонируем репозиторий, либо добавляем `lib` как submodule в нашу
-распакованную копию.
+Important: in the downloaded tarball `lib/` holds empty directories (the libraries sit in git-lfs
+and never make it into the archive). So either clone the repository, or add `lib` as a submodule
+in our unpacked copy.
 
 ```bash
-# вариант 1: клон (рекомендуется для сборки)
+# option 1: clone (recommended for building)
 git clone --branch v5.3.0 https://projects.blender.org/blender/cycles.git ~/Projects/Clang/CyclesRx/build/cycles-src
 cd ~/Projects/Clang/CyclesRx/build/cycles-src
-python src/cmake/make_update.py          # скачивает lib/windows_x64 (git-lfs)
+python src/cmake/make_update.py          # downloads lib/windows_x64 (git-lfs)
 
-# конфигурация
+# configuration
 cmake -B build -G Ninja \
   -DCMAKE_BUILD_TYPE=Release \
   -DWITH_CYCLES_DEVICE_CUDA=OFF \
@@ -62,94 +62,94 @@ cmake -B build -G Ninja \
 cmake --build build -j 8
 ```
 
-`WITH_CYCLES_HIP_BINARIES=OFF` — важно на первом этапе: не пытаемся собрать fatbin'ы
-всеми `hipcc`, а включаем JIT (`CYCLES_HIP_ADAPTIVE_COMPILE=1`), которому всё равно, какой
-у нас компилятор — найдёт `hipcc` в `HIP_PATH`.
+`WITH_CYCLES_HIP_BINARIES=OFF` matters at this stage: we do not try to build fatbins with every
+`hipcc`, we turn JIT on instead (`CYCLES_HIP_ADAPTIVE_COMPILE=1`), and JIT does not care which
+compiler we have, it finds `hipcc` in `HIP_PATH`.
 
-Запуск:
+Running it:
 
 ```bash
 CYCLES_HIP_ADAPTIVE_COMPILE=1 HIP_PATH=C:/path/to/hip \
   ./build/bin/cycles.exe --device HIP --samples 32 --output out.png scene.xml
 ```
 
-(Флаги `cycles` сверить с `cycles --help` — у standalone свой набор.)
+(Check the `cycles` flags against `cycles --help`: standalone has its own set.)
 
-## 4. Blender 5.3 с нашим Cycles
+## 4. Blender 5.3 with our Cycles
 
 ```bash
 git clone --branch v5.3.0 https://projects.blender.org/blender/blender.git build/blender-src
 cd build/blender-src
 python build_files/utils/make_update.py
 make update
-make -j 8            # или cmake -B build && cmake --build build
+make -j 8            # or cmake -B build && cmake --build build
 ```
 
-На Windows `make` — это GNUmakefile из репозитория (нужен bash), он сам зовёт cmake.
-Собранный Cycles подключается к Blender как обычная библиотека; наши патчи правим в
-`build/blender-src/intern/cycles`, затем `cmake --build build --target cycles`.
+On Windows `make` is the GNUmakefile from the repository (it needs bash), and it calls cmake
+itself. The built Cycles plugs into Blender like any other library; we edit our patches in
+`build/blender-src/intern/cycles`, then run `cmake --build build --target cycles`.
 
-## 5. OpenCL ICD (нужно для baseline Blender 2.93)
+## 5. OpenCL ICD (needed for the Blender 2.93 baseline)
 
-На этой машине `amdocl64.dll` лежит в DriverStore, но **не зарегистрирован** как ICD,
-поэтому OpenCL-приложения GPU не видят. Два способа:
+On this machine `amdocl64.dll` sits in the DriverStore but is **not registered** as an ICD, so
+OpenCL apps cannot see the GPU. Two ways:
 
-1. Переустановить драйвер AMD, выбрав полный пакет (не «Driver Only») — появится
-   `C:\Windows\System32\amdocl64.dll` и ключ реестра.
-2. Зарегистрировать вручную (права администратора):
+1. Reinstall the AMD driver with the full package (not "Driver Only"): that gives you
+   `C:\Windows\System32\amdocl64.dll` and the registry key.
+2. Register it by hand (admin rights):
 
 ```bat
 copy "C:\Windows\System32\DriverStore\FileRepository\amdocl.inf_amd64_5fda89f051c7bb83\amdocl64.dll" C:\Windows\System32\
 reg add "HKLM\SOFTWARE\Khronos\OpenCL\Vendors" /v "C:\Windows\System32\amdocl64.dll" /t REG_DWORD /d 0 /f
 ```
 
-После этого проверять: `tools/probe/probe_opencl.exe` должен находить платформу без
-указания пути к DLL.
+Then check: `tools/probe/probe_opencl.exe` should find the platform without being told the DLL
+path.
 
-## 6. Известные грабли
+## 6. Known gotchas
 
-- **MSYS-пути**: нативные программы (cl.exe, cmake, ninja) не понимают `/c/...` —
-  передавать `C:/...`.
-- **`cmd //c`** в git-bash иногда открывает интерактивный cmd; надёжнее
+- **MSYS paths**: native programs (cl.exe, cmake, ninja) do not understand `/c/...`, hand them
+  `C:/...` instead.
+- **`cmd //c`** in git-bash sometimes opens an interactive cmd; the reliable form is
   `MSYS2_ARG_CONV_EXCL='*' cmd.exe /c "C:\abs\path\script.bat"`.
-- **vcvars64** нужен каждый раз в новом cmd-процессе; в bat-файле — первой строкой.
-- **git-lfs** обязателен: без него `lib/` останется пустым, и CMake упадёт на поиске TBB.
-- **Python без pip**: системный Python 3.14.9 без pip; скрипты Blender используют свой
-  Python (bundled), поэтому для `make update` хватает stdlib.
+- **vcvars64** is needed every time in a new cmd process; in a bat file, put it on the first line.
+- **git-lfs** is required: without it `lib/` stays empty and CMake fails when looking for TBB.
+- **Python without pip**: the system Python 3.14.9 has no pip; Blender scripts use their own
+  bundled Python, so the stdlib is enough for `make update`.
 
-## 7. Тулчейн gfx803 (проверено 2026-12-01)
+## 7. gfx803 toolchain (verified 2026-12-01)
 
-Схема, которая реально собирает ядра Cycles под Polaris на этой машине:
+The setup that actually builds Cycles kernels for Polaris on this machine:
 
 ```
 HIP SDK 5.7.1 (clang 17, device-libs)      C:\Program Files\AMD\ROCm\5.7
         +
-STL от VS 17.8 (обход error STL1000)       tools/third_party/msvc-stl-1438/stl/inc
+STL from VS 17.8 (works around error STL1000)  tools/third_party/msvc-stl-1438/stl/inc
         +
-обёртка hipcc (--genco → clang -c)         tools/toolchain/hipcc/bin/hipcc (+ hipcc.py)
+hipcc wrapper (--genco → clang -c)         tools/toolchain/hipcc/bin/hipcc (+ hipcc.py)
         ↓
 clang++ -x hip --offload-arch=gfx803 --rocm-path=... --cuda-device-only -O2 -isystem <oldstl> -c
         ↓
-clang offload bundle (его принимает amdhip64.dll драйвера)
+clang offload bundle (the driver's amdhip64.dll accepts it)
 ```
 
-Установка SDK без драйвера (чтобы не сломать рабочий Adrenalin):
+Installing the SDK without the driver (so the working Adrenalin install does not break):
 
 ```bat
-rem 1) распаковать установщик 7-Zip'ом
+rem 1) unpack the installer with 7-Zip
 7zr.exe x hip-sdk-5.7.1.exe -ohip-sdk-extract "Packages\Apps\ROCmSDKPackages\SDKCore\ROCm_SDK_Core.msi" ^
   "Packages\Apps\ROCmSDKPackages\LibrariesDevelopment\ROCm_Libs_Dev.msi" ^
   "Packages\Apps\ROCmSDKPackages\LibrariesRuntime\ROCm_Libs_RT.msi" ^
   "Packages\Apps\ROCmSDKPackages\RTCDevelopment\ROCm_RTC_Dev.msi" ^
   "Packages\Apps\ROCmSDKPackages\RTCRuntime\ROCm_RTC_RT.msi"
 
-rem 2) поставить только их (никакого Packages\Drivers\Display)
+rem 2) install only these (no Packages\Drivers\Display)
 msiexec /i SDKCore\ROCm_SDK_Core.msi /qn /norestart
 msiexec /i LibrariesDevelopment\ROCm_Libs_Dev.msi /qn /norestart
 ...
 ```
 
-Проверка, что схема жива (≈3.5 минуты):
+Checking that the setup still works (≈3.5 minutes):
 
 ```bash
 python tools/toolchain/hipcc/hipcc.py --offload-arch=gfx803 --genco \
@@ -158,11 +158,11 @@ tools/exp-gfx803/host_hip_module.exe build/tmp/k.hsaco kernel_gpu_integrator_int
 # → hipModuleLoadData -> hipSuccess, hipModuleGetFunction -> hipSuccess
 ```
 
-Переменные, которые ставит `work/env.bat`:
+Variables that `work/env.bat` sets:
 
-| Переменная | Значение | Зачем |
+| Variable | Value | Purpose |
 |---|---|---|
-| `HIP_ROOT_DIR` | `C:\Program Files\AMD\ROCm\5.7` | CMake ищет HIP |
-| `HIP_ROCCLR_HOME` | `...\tools\toolchain\hipcc` | hipew ищет `bin\hipcc` |
-| `CYCLES_HIP_ADAPTIVE_COMPILE` | `1` | JIT вместо предкомпилированного fatbin |
-| `CYCLESRX_GFX8` | `1` | снимает гейт «cc >= 10» в патченном Cycles |
+| `HIP_ROOT_DIR` | `C:\Program Files\AMD\ROCm\5.7` | CMake looks for HIP |
+| `HIP_ROCCLR_HOME` | `...\tools\toolchain\hipcc` | hipew looks for `bin\hipcc` |
+| `CYCLES_HIP_ADAPTIVE_COMPILE` | `1` | JIT instead of a precompiled fatbin |
+| `CYCLESRX_GFX8` | `1` | lifts the "cc >= 10" gate in patched Cycles |

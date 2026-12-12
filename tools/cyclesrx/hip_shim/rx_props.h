@@ -1,12 +1,12 @@
-/* Общая «нейтральная» структура свойств устройства.
+/* Shared "neutral" struct for device properties.
  *
- * HIP 5 и HIP 6 раскладывают hipDeviceProp_t совершенно по-разному (в HIP 6
- * впереди идут uuid/luid, часть полей переименована), поэтому передавать буфер
- * напрямую нельзя. Два отдельных .c-файла (props5_tu.c / props6_tu.c) читают и
- * пишут свои раскладки, а обмен идёт через эту структуру.
+ * HIP 5 and HIP 6 lay out hipDeviceProp_t very differently (in HIP 6 uuid/luid come
+ * first and some fields are renamed), so the buffer cannot be handed over as is.
+ * Two separate .c files (props5_tu.c / props6_tu.c) read and write their own layout,
+ * and they exchange data through this struct.
  *
- * Имена полей здесь — «канонические» (как в HIP 6), а в каждом TU они
- * отображаются на фактические имена полей своей версии.
+ * The field names here are the "canonical" ones (as in HIP 6). Each TU maps them onto
+ * the actual field names of its own version.
  */
 #pragma once
 

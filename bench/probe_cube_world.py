@@ -1,4 +1,4 @@
-"""Проба: куб с разным числом разбиений граней (проверка гипотезы BVH/листа)."""
+"""Probe: cube with different face subdivision counts (testing the BVH/leaf hypothesis)."""
 import sys
 
 import bpy

@@ -1,6 +1,6 @@
-/* host_launch_loop.c — повторные запуски ядра из HSACO (проверка стабильности).
+/* host_launch_loop.c - repeated launches of a kernel from an HSACO (stability check).
  * usage: host_launch_loop.exe <hsaco> <kernel> <iters> [work] [blocks] [threads]
- * Аргументы ядра: (int *path_index, float *buf, int work).
+ * Kernel arguments: (int *path_index, float *buf, int work).
  */
 #include <stdio.h>
 #include <stdlib.h>

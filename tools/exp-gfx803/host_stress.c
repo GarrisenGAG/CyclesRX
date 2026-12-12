@@ -1,5 +1,5 @@
-/* host_stress.c — 500 запусков простого ядра через драйверный HIP.
- * Проверяет, стабилен ли сам рантайм amdhip64 5.7 на gfx803 вне Cycles. */
+/* host_stress.c - 500 launches of a simple kernel through the driver HIP.
+ * Checks whether the amdhip64 5.7 runtime itself is stable on gfx803 outside Cycles. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <windows.h>

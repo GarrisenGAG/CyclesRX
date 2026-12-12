@@ -1,17 +1,17 @@
-"""Проверка интерактивного вьюпорта Cycles на GPU (запускается в GUI-режиме).
+"""Checks the interactive Cycles viewport on the GPU (runs in GUI mode).
 
     blender.exe --factory-startup --python viewport_check.py
 
-Скрипт включает HIP-устройство, переводит 3D-вьюпорт в Rendered (это и есть
-вьюпортный рендер Cycles), ждёт несколько секунд, делает скриншот окна и
-закрывает Blender. Перед скриншотом закрывает стартовый splash: перебирает
-все top-level окна процесса и шлёт им Esc, повторяя до 5 раз. В OK-строке
-есть `splash=0/1`: 1 — splash не удалось закрыть, снимок сохранён как есть.
+The script turns on the HIP device, sets the 3D viewport to Rendered (that is
+how Cycles draws the viewport), waits a few seconds, saves a window shot and
+quits Blender. First it closes the splash: it sends Esc to every top-level
+window of the process, up to 5 tries. The OK line carries `splash=0/1`: 1
+means the splash would not close, so the shot still shows it on screen.
 
-Печатает `CYCLESRX_VIEWPORT: OK ...` / `FAIL ...`.
+Prints `CYCLESRX_VIEWPORT: OK ...` / `FAIL ...`.
 
-Переменные: CYCLESRX_VIEWPORT_SHOT — путь скриншота, CYCLESRX_VIEWPORT_WAIT —
-сколько секунд ждать рендера (по умолчанию 8).
+Variables: CYCLESRX_VIEWPORT_SHOT is the screenshot path,
+CYCLESRX_VIEWPORT_WAIT sets the wait for the render in seconds (8 by default).
 """
 
 import ctypes
@@ -24,24 +24,24 @@ OUT = os.environ.get("CYCLESRX_VIEWPORT_SHOT") or os.path.join(
     os.environ.get("TEMP", "."), "cyclesrx_viewport.png")
 WAIT = float(os.environ.get("CYCLESRX_VIEWPORT_WAIT", "8"))
 
-# Win32: закрытие splash.
+# Win32: closing the splash.
 WM_KEYDOWN = 0x0100
 WM_KEYUP = 0x0101
 VK_ESCAPE = 0x1B
 GW_ENABLEDPOPUP = 6
-SPLASH_ATTEMPTS = 5       # попыток Esc, после которых сдаёмся
-SPLASH_WAIT = 0.4         # пауза между попытками, с (0.3-0.5)
-SPLASH_DIFF = 0.02        # порог средней разницы яркости кадров
-PROBE = OUT + ".splash.png"   # пробный кадр для проверки, что splash исчез
+SPLASH_ATTEMPTS = 5       # Esc attempts before giving up
+SPLASH_WAIT = 0.4         # pause between attempts, s (0.3-0.5)
+SPLASH_DIFF = 0.02        # threshold for mean frame brightness change
+PROBE = OUT + ".splash.png"   # probe frame to check that the splash is gone
 
 _WIN32 = {}
 
 
 def _win32():
-    """user32 с явными прототипами.
+    """user32 with explicit prototypes.
 
-    На x64 HWND — 64-битный указатель; без argtypes/restype ctypes обрезал бы
-    его до int, и PostMessageW уходил бы не в то окно.
+    On x64 an HWND is a 64-bit pointer; without argtypes/restype ctypes would
+    truncate it to int and PostMessageW would go to the wrong window.
     """
     if _WIN32:
         return _WIN32
@@ -77,7 +77,7 @@ def _win32():
     u32.AttachThreadInput.argtypes = [wintypes.DWORD, wintypes.DWORD, wintypes.BOOL]
     u32.AttachThreadInput.restype = wintypes.BOOL
 
-    # SendInput: настоящая клавиша для GHOST 5.x, который слушает Raw Input.
+    # SendInput: a real key press for GHOST 5.x, which listens to Raw Input.
     class KEYBDINPUT(ctypes.Structure):
         _fields_ = [("wVk", wintypes.WORD),
                     ("wScan", wintypes.WORD),
@@ -102,11 +102,11 @@ def _win32():
 
 
 def _enum_process_windows():
-    """Все top-level окна процесса Blender плюс их popup-окна.
+    """All top-level windows of the Blender process, plus their popup windows.
 
-    EnumChildWindows не нужен: splash — не child-окно. Но на всякий случай
-    добавляем GetLastActivePopup и GetWindow(GW_ENABLEDPOPUP): в некоторых
-    сборках splash может быть отдельным owned-popup главного окна.
+    EnumChildWindows is not needed: the splash is not a child window. We also
+    ask for GetLastActivePopup and GetWindow(GW_ENABLEDPOPUP), just in case:
+    some builds make the splash an owned popup of the main window.
     """
     win = _win32()
     u32, wintypes = win["u32"], win["wintypes"]
@@ -132,7 +132,7 @@ def _enum_process_windows():
 
 
 def _visible_windows():
-    """[(HWND, площадь)] видимых top-level окон процесса (мелкие пропускаем)."""
+    """[(HWND, area)] for each visible top-level window, tiny ones skipped."""
     win = _win32()
     u32, wintypes = win["u32"], win["wintypes"]
     out = []
@@ -151,12 +151,12 @@ def _visible_windows():
 
 
 def _extra_window_open():
-    """True, если у процесса есть лишнее видимое окно (splash отдельным окном)."""
+    """True when a second visible window is open, i.e. the splash has its own window."""
     return len(_visible_windows()) > 1
 
 
 def _main_window():
-    """Самое крупное видимое окно процесса — главное окно Blender."""
+    """The largest visible window of the process: the Blender main window."""
     wins = _visible_windows()
     if not wins:
         return None
@@ -164,7 +164,7 @@ def _main_window():
 
 
 def _force_foreground(hwnd):
-    """Выводит окно Blender на передний план (SendInput шлёт клавишу активному окну)."""
+    """Put the Blender window in front: SendInput sends keys to the active window."""
     win = _win32()
     u32 = win["u32"]
     if u32.GetForegroundWindow() == hwnd:
@@ -176,8 +176,8 @@ def _force_foreground(hwnd):
     fg_tid = u32.GetWindowThreadProcessId(fg, None) if fg else 0
     attached = False
     if fg_tid and fg_tid != cur_tid:
-        # Обход ограничения SetForegroundWindow: подключаемся к потоку
-        # текущего активного окна на время перевода фокуса.
+        # Work around the SetForegroundWindow restriction: attach to the thread of
+        # the current active window while we move the focus.
         attached = bool(u32.AttachThreadInput(cur_tid, fg_tid, True))
     try:
         u32.BringWindowToTop(hwnd)
@@ -190,18 +190,18 @@ def _force_foreground(hwnd):
 
 
 def _send_escape_input(hwnd):
-    """Настоящий Esc через SendInput; True — оба события приняты.
+    """A real Esc through SendInput; True if both events were accepted.
 
-    GHOST в Blender 5.x обрабатывает клавиатуру через Raw Input (WM_INPUT),
-    а WM_KEYDOWN/WM_KEYUP игнорирует. Поэтому одного PostMessage недостаточно:
-    дублируем Esc реальным вводом в активное окно.
+    GHOST in Blender 5.x handles the keyboard through Raw Input (WM_INPUT)
+    and ignores WM_KEYDOWN/WM_KEYUP. PostMessage alone is not enough here: we
+    also send Esc as real input to the active window.
     """
     if hwnd is None or not _force_foreground(hwnd):
         return False
     win = _win32()
     u32, input_type = win["u32"], win["input_type"]
     events = (input_type * 2)()
-    for i, flags in ((0, 0), (1, 0x0002)):  # 0x0002 — KEYEVENTF_KEYUP
+    for i, flags in ((0, 0), (1, 0x0002)):  # 0x0002 is KEYEVENTF_KEYUP
         events[i].type = 1  # INPUT_KEYBOARD
         events[i].u.ki.wVk = VK_ESCAPE
         events[i].u.ki.wScan = 0
@@ -212,25 +212,25 @@ def _send_escape_input(hwnd):
 
 
 def _post_escape(hwnd):
-    """Esc (нажатие и отпускание) конкретному окну."""
+    """Send Esc down and up to one window."""
     u32 = _win32()["u32"]
-    # GHOST Blender разбирает VK_ESCAPE из wParam; для Esc lParam не нужен.
+    # Blender GHOST reads VK_ESCAPE from wParam; lParam is not needed for Esc.
     u32.PostMessageW(hwnd, WM_KEYDOWN, VK_ESCAPE, 0)
     u32.PostMessageW(hwnd, WM_KEYUP, VK_ESCAPE, 0)
 
 
 def _probe_shot(path):
-    """Пробный снимок вьюпорта в файл: проверяем, исчез ли splash.
+    """Save a probe shot of the viewport so we can check the splash is gone.
 
-    Используем bpy.ops.screen.screenshot_area. В таймере у контекста нет
-    активной area, поэтому подставляем 3D-вьюпорт через temp_override.
-    Если оператор недоступен или упал — откатываемся на screen.screenshot
-    (снимок всего окна).
+    We use bpy.ops.screen.screenshot_area. In a timer the context has no
+    active area, so we substitute the 3D viewport through temp_override.
+    If the operator is missing or fails, we fall back to screen.screenshot,
+    which grabs the whole window.
     """
     try:
         win, area, _space = find_view3d()
     except Exception as ex:  # noqa: BLE001
-        print("CYCLESRX_VIEWPORT: не нашёл вьюпорт для пробы: %s" % ex)
+        print("CYCLESRX_VIEWPORT: could not find a viewport for the probe: %s" % ex)
         win, area = None, None
     try:
         op = getattr(bpy.ops.screen, "screenshot_area", None)
@@ -248,33 +248,33 @@ def _probe_shot(path):
             if os.path.isfile(path):
                 return True
     except Exception as ex:  # noqa: BLE001
-        print("CYCLESRX_VIEWPORT: screenshot_area (проба) не сработал: %s" % ex)
+        print("CYCLESRX_VIEWPORT: screenshot_area (probe) failed: %s" % ex)
     try:
         bpy.ops.screen.screenshot(filepath=path)
         return os.path.isfile(path)
     except Exception as ex:  # noqa: BLE001
-        print("CYCLESRX_VIEWPORT: screenshot (проба) не сработал: %s" % ex)
+        print("CYCLESRX_VIEWPORT: screenshot (probe) failed: %s" % ex)
     return False
 
 
 def _probe_signature():
-    """Пробный кадр и его уменьшённая яркостная подпись (64x64)."""
+    """Grab a probe frame and return its brightness signature, scaled to 64x64."""
     try:
         if not _probe_shot(PROBE):
             return None
     except Exception as ex:  # noqa: BLE001
-        print("CYCLESRX_VIEWPORT: проба кадра не удалась: %s" % ex)
+        print("CYCLESRX_VIEWPORT: frame probe failed: %s" % ex)
         return None
     img = None
     try:
         img = bpy.data.images.load(PROBE, check_existing=False)
         img.scale(64, 64)
         px = img.pixels[:]
-        # RGBA -> яркость; порядок строк не важен, главное — одинаковый.
+        # RGBA -> brightness; row order does not matter as long as it stays the same.
         return [px[i] * 0.3 + px[i + 1] * 0.6 + px[i + 2] * 0.1
                 for i in range(0, len(px), 4)]
     except Exception as ex:  # noqa: BLE001
-        print("CYCLESRX_VIEWPORT: не удалось сравнить кадры: %s" % ex)
+        print("CYCLESRX_VIEWPORT: could not compare frames: %s" % ex)
         return None
     finally:
         if img is not None:
@@ -285,7 +285,7 @@ def _probe_signature():
 
 
 def _frames_differ(before, after):
-    """True/False — заметно ли кадры отличаются; None — сравнить нельзя."""
+    """True if the frames differ clearly, False if not, None if we cannot tell."""
     if not before or not after or len(before) != len(after):
         return None
     total = 0.0
@@ -296,8 +296,8 @@ def _frames_differ(before, after):
         if diff > 0.12:
             changed += 1
     n = len(before)
-    # Оба признака сразу: splash — крупная статичная область, а шум рендера
-    # между кадрами даёт лишь мелкие разрозненные изменения.
+    # We need both signs at once: the splash is one large static area, while
+    # render noise between frames only gives small scattered changes.
     return (total / n > SPLASH_DIFF) and (changed / n > 0.08)
 
 
@@ -312,63 +312,63 @@ state = {
     "t0": time.time(),
     "shot": False,
     "configured": False,
-    "splash_tries": 0,     # сколько попыток Esc уже отправлено
-    "splash_base": None,   # подпись кадра до первой попытки
-    "splash_last": None,   # подпись последнего пробного кадра
-    "splash": 0,           # 1, если splash не удалось закрыть
+    "splash_tries": 0,     # how many Esc attempts have been sent
+    "splash_base": None,   # frame signature before the first attempt
+    "splash_last": None,   # signature of the last probe frame
+    "splash": 0,           # 1 if the splash could not be closed
 }
 
 
 def close_splash():
-    """Одна итерация закрытия splash; вызывается из таймера.
+    """Runs one splash closing step; the timer calls this.
 
-    Возвращает SPLASH_WAIT, если нужна ещё попытка, и None, когда решение
-    принято (state["splash"] = 0/1).
+    Returns SPLASH_WAIT if another attempt is needed, and None once the
+    decision is made (state["splash"] = 0/1).
 
-    Почему по одной попытке за тик: PostMessageW/SendInput только кладут Esc
-    в очередь потока, а Blender разбирает её в главном цикле. Спать внутри
-    таймера бессмысленно — пока спим, очередь не обрабатывается.
+    Why one attempt per tick: PostMessageW/SendInput only put Esc into the
+    thread queue, and Blender drains that queue in the main loop. Sleeping
+    inside the timer is pointless: while we sleep the queue does not move.
 
-    В Blender 5.x splash рисуется как popup внутри главного окна, поэтому
-    закрытие проверяем по пробным кадрам; отдельное popup-окно — резервный
-    признак для сборок, где splash всё-таки является отдельным окном.
+    In Blender 5.x the splash is a popup inside the main window, so we check
+    it with probe frames. A separate popup window is a fallback sign for
+    builds that give the splash its own window.
     """
     try:
         if state["splash_tries"] == 0:
-            # Кадр до первого Esc — база для сравнения «был/стал».
+            # Frame before the first Esc is the baseline for the before/after diff.
             state["splash_base"] = _probe_signature()
         else:
-            # SPLASH_WAIT уже прошёл в главном цикле — фиксируем состояние.
+            # SPLASH_WAIT has already elapsed in the main loop: capture the state.
             state["splash_last"] = _probe_signature()
 
         if state["splash_tries"] >= SPLASH_ATTEMPTS:
             diff = _frames_differ(state["splash_base"], state["splash_last"])
             if diff is None:
-                # Сравнить кадры не вышло; остаётся проверить отдельное окно.
+                # We cannot compare frames, so the only check left is the extra window.
                 state["splash"] = 1 if _extra_window_open() else 0
             else:
                 state["splash"] = 0 if diff else 1
             if state["splash"]:
-                print("CYCLESRX_VIEWPORT: splash не закрылся за %d попыток" % SPLASH_ATTEMPTS)
+                print("CYCLESRX_VIEWPORT: splash did not close in %d attempts" % SPLASH_ATTEMPTS)
             else:
-                print("CYCLESRX_VIEWPORT: splash закрыт (Esc отправлен %d раз)"
+                print("CYCLESRX_VIEWPORT: splash closed (Esc sent %d times)"
                       % state["splash_tries"])
             return None
 
         handles = _enum_process_windows()
         if not handles:
-            print("CYCLESRX_VIEWPORT: окна процесса не найдены, splash не трогаем")
+            print("CYCLESRX_VIEWPORT: no process windows found, leaving the splash alone")
             state["splash"] = 0
             return None
         for hwnd in handles:
             _post_escape(hwnd)
-        # Blender 5.x GHOST слушает Raw Input и игнорирует WM_KEYDOWN,
-        # поэтому дополнительно инжектим настоящий Esc в главное окно.
+        # Blender 5.x GHOST listens to Raw Input and ignores WM_KEYDOWN,
+        # so we also inject a real Esc into the main window.
         _send_escape_input(_main_window())
         state["splash_tries"] += 1
         return SPLASH_WAIT
     except Exception as ex:  # noqa: BLE001
-        print("CYCLESRX_VIEWPORT: splash: ошибка Win32: %s" % ex)
+        print("CYCLESRX_VIEWPORT: splash: Win32 error: %s" % ex)
         state["splash"] = 0
         return None
 
@@ -401,7 +401,7 @@ def find_view3d():
 
 
 def force_rendered():
-    """Перевести все 3D-вьюпорты в Rendered (возвращает список состояний)."""
+    """Set every 3D viewport to Rendered and return the list of states."""
     states = []
     for win, area, space in find_view3ds():
         try:
@@ -416,7 +416,7 @@ def force_rendered():
 def configure():
     prefs = cycles_prefs()
     if prefs is None:
-        print("CYCLESRX_VIEWPORT: FAIL нет аддона cycles")
+        print("CYCLESRX_VIEWPORT: FAIL no cycles add-on")
         return False
     try:
         prefs.compute_device_type = "HIP"
@@ -426,7 +426,7 @@ def configure():
         return False
     hip = [d for d in prefs.devices if d.type == "HIP"]
     if not hip:
-        print("CYCLESRX_VIEWPORT: FAIL нет HIP-устройства")
+        print("CYCLESRX_VIEWPORT: FAIL no HIP device")
         return False
     for d in prefs.devices:
         d.use = d.type == "HIP"
@@ -439,18 +439,18 @@ def configure():
 
     win, area, space = find_view3d()
     if space is None:
-        print("CYCLESRX_VIEWPORT: FAIL не нашёл 3D-вьюпорт")
+        print("CYCLESRX_VIEWPORT: FAIL no 3D viewport found")
         return False
     states = force_rendered()
-    print("CYCLESRX_VIEWPORT: вьюпорты -> %s" % states)
+    print("CYCLESRX_VIEWPORT: viewports -> %s" % states)
     if not any(s.endswith("/RENDERED") for s in states):
-        print("CYCLESRX_VIEWPORT: FAIL не удалось включить Rendered")
+        print("CYCLESRX_VIEWPORT: FAIL could not enable Rendered")
         return False
     try:
         space.overlay.show_overlays = False
     except Exception:
         pass
-    print("CYCLESRX_VIEWPORT: вьюпорт переведён в Rendered, device=%s (%s), engine=%s"
+    print("CYCLESRX_VIEWPORT: viewport is now Rendered, device=%s (%s), engine=%s"
           % (scene.cycles.device, hip[0].name, scene.render.engine))
     return True
 
@@ -463,7 +463,7 @@ def tick():
             return None
         return 0.5
 
-    # Держим Rendered включённым: файл/воркспейс могут перерисоваться поверх.
+    # Keep Rendered on: a file/workspace may redraw over it.
     force_rendered()
     try:
         bpy.ops.wm.redraw_timer(type="DRAW_WIN_SWAP", iterations=1)
@@ -474,22 +474,22 @@ def tick():
         return 0.2
 
     if not state["shot"]:
-        # Splash закрываем по одной попытке за тик: и PostMessageW, и SendInput
-        # доставляются, только когда главный цикл Blender разберёт очередь.
+        # We close the splash one attempt per tick: PostMessageW and SendInput both
+        # land only when the Blender main loop drains the queue.
         delay = close_splash()
         if delay is not None:
             return delay
 
         state["shot"] = True
         states = force_rendered()
-        print("CYCLESRX_VIEWPORT: состояние перед скриншотом: %s" % states)
+        print("CYCLESRX_VIEWPORT: state before the screenshot: %s" % states)
         try:
             bpy.ops.wm.redraw_timer(type="DRAW_WIN_SWAP", iterations=3)
         except Exception as ex:
-            print("CYCLESRX_VIEWPORT: redraw не сработал: %s" % ex)
+            print("CYCLESRX_VIEWPORT: redraw failed: %s" % ex)
         splash = state.get("splash", 0)
         if splash:
-            print("CYCLESRX_VIEWPORT: ВНИМАНИЕ: splash остался, снимок сохранён как есть")
+            print("CYCLESRX_VIEWPORT: WARNING: splash is still open, snapshot saved as is")
         ok = False
         for op_name in ("screenshot", "screenshot_area"):
             op = getattr(bpy.ops.screen, op_name, None)
@@ -500,7 +500,7 @@ def tick():
                 ok = True
                 break
             except Exception as ex:
-                print("CYCLESRX_VIEWPORT: %s не сработал: %s" % (op_name, ex))
+                print("CYCLESRX_VIEWPORT: %s failed: %s" % (op_name, ex))
         scene = bpy.context.scene
         samples = scene.cycles.samples
         if ok and os.path.isfile(OUT):
@@ -508,7 +508,7 @@ def tick():
                   % (OUT, os.path.getsize(OUT), scene.render.engine, scene.cycles.device,
                      samples, splash))
         else:
-            print("CYCLESRX_VIEWPORT: FAIL скриншот не получен")
+            print("CYCLESRX_VIEWPORT: FAIL no screenshot")
         _remove_quietly(PROBE)
         bpy.ops.wm.quit_blender()
         return None

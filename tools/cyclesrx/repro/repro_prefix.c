@@ -1,29 +1,29 @@
-/* Минимальный репродьюсер падения amdhip64+0x3a8d72.
+/* Minimal reproducer for the amdhip64+0x3a8d72 crash.
  *
- * Задача: воспроизвести падение БЕЗ Blender и БЕЗ рендера — только загрузка
- * нашего gfx803-код-объекта и один запуск kernel_gpu_prefix_sum. Один процесс
- * занимает ~1 c, поэтому серия из 200 запусков даёт разрешение ±3 п.п., а не
- * ±35, как серия по 8 полных рендеров.
+ * Goal: reproduce the crash with no Blender and no render. We only load
+ * our gfx803 code object and launch kernel_gpu_prefix_sum once. One process
+ * takes ~1 s, so 200 runs resolve to +-3 p.p., not the +-35 of a series of
+ * 8 full renders.
  *
- * Все точки входа берутся через GetProcAddress, чтобы можно было указать любой
- * amdhip64*.dll (--dll=...), в том числе рантайм из другого пакета.
+ * All entry points come from GetProcAddress, so you can point at any
+ * amdhip64*.dll (--dll=...), including a runtime from another package.
  *
- * Ключи:
- *   --elf=PATH        код-объект (по умолчанию build/tmp/kernel_gfx803_elf.fatbin)
- *   --dll=PATH        рантайм (по умолчанию C:\Windows\System32\amdhip64.dll)
- *   --n=N             num_values в kernarg (по умолчанию 0; при 0 тело ядра
- *                     не исполняется — безопасно)
- *   --extra=SIZE      запуск через extra (упакованный kernarg) размером SIZE
- *                     байт: 20 (как есть), 24, 32 (с паддингом нулями)
- *   --funcs=all       сначала получить все 78 функций модуля (порядок как в Cycles)
- *   --first=NAME      какую функцию получить первой (по умолчанию prefix_sum)
- *   --retry=N         ловить AV через __try/__except и повторять запуск до N раз
- *   --stage=load      остановиться сразу после загрузки модуля
- *   --stage=get       остановиться после hipModuleGetFunction
- *   --iter=K          повторить запуск K раз подряд
+ * Options:
+ *   --elf=PATH        code object (default build/tmp/kernel_gfx803_elf.fatbin)
+ *   --dll=PATH        runtime (default C:\Windows\System32\amdhip64.dll)
+ *   --n=N             num_values in the kernarg (default 0; at 0 the kernel body
+ *                     does not execute, which is safe)
+ *   --extra=SIZE      launch via extra (packed kernarg) of SIZE bytes:
+ *                     20 (as is), 24, 32 (with zero padding)
+ *   --funcs=all       first obtain all 78 module functions (order as in Cycles)
+ *   --first=NAME      which function to obtain first (default prefix_sum)
+ *   --retry=N         catch AV via __try/__except and retry the launch up to N times
+ *   --stage=load      stop right after the module loads
+ *   --stage=get       stop after hipModuleGetFunction
+ *   --iter=K          repeat the launch K times in a row
  *
- * Код возврата: 0 — всё прошло; 2 — ошибка HIP; 3 — не найден файл/символ;
- * иначе — код исключения Windows (0xC0000005 при AV).
+ * Exit code: 0 - everything passed; 2 - HIP error; 3 - file/symbol not found;
+ * otherwise the Windows exception code (0xC0000005 on AV).
  */
 
 #include <windows.h>
@@ -36,7 +36,7 @@ typedef void *hipModule_t;
 typedef void *hipFunction_t;
 typedef unsigned long long hipDeviceptr_t;
 
-/* Значения из hip_runtime_api.h (в этой сборке заголовков HIP нет). */
+/* Values from hip_runtime_api.h (this build has no HIP headers). */
 #define HIP_LAUNCH_PARAM_END ((void *)0x00)
 #define HIP_LAUNCH_PARAM_BUFFER_POINTER ((void *)0x01)
 #define HIP_LAUNCH_PARAM_BUFFER_SIZE ((void *)0x02)
@@ -62,15 +62,15 @@ static const char *g_last_err = "?";
   do {                                                                \
     *(FARPROC *)&p_##sym = GetProcAddress(g_lib, #sym);                \
     if (!p_##sym) {                                                    \
-      printf("НЕТ СИМВОЛА %s\n", #sym);                                \
+      printf("NO SYMBOL %s\n", #sym);                                \
       return 3;                                                        \
     }                                                                  \
   } while (0)
 
-/* ---------------------------------------------------------------- VEH-разбор
- * Ловим AV внутри драйвера и печатаем регистры + стек, развёрнутый по .pdata
- * через RtlVirtualUnwind (символы не нужны — получаем module+offset).
- * Для листовой функции (release() без пролога) адрес возврата лежит в [rsp].
+/* ------------------------------------------------------------- VEH analysis
+ * Catch an AV inside the driver, print the registers and the stack unwound
+ * through .pdata with RtlVirtualUnwind (no symbols needed, we get module+offset).
+ * For a leaf function (release() with no prologue) the return address is in [rsp].
  */
 static void rx_modoff(DWORD64 addr, char *out, size_t out_n)
 {
@@ -93,11 +93,11 @@ static void rx_modoff(DWORD64 addr, char *out, size_t out_n)
 
 static int g_veh_done = 0;
 
-/* Хирургический обход: драйвер в teardown аргументов вызывает release() для
- * записи массива, у которой обнулён младший dword (мусорный указатель).
- * Такую запись всё равно нельзя освободить — пропускаем вызов: подменяем RIP на
- * адрес возврата из release() и снимаем со стека возвратный адрес. Освобождать
- * там нечего (указатель мусорный), поэтому пропуск безопасен. */
+/* Targeted workaround: during argument teardown the driver calls release() for
+ * an array entry whose low dword has been zeroed (a garbage pointer).
+ * Such an entry cannot be freed anyway, so we skip the call: we replace RIP with
+ * the return address from release() and pop that return address off the stack.
+ * There is nothing to free there (the pointer is garbage), so the skip is safe. */
 static DWORD64 g_amdhip_base = 0;
 static int g_skip_bad = 0;
 static int g_skipped = 0;
@@ -144,7 +144,7 @@ static LONG CALLBACK rx_veh(PEXCEPTION_POINTERS ep)
   char b[300];
   rx_modoff((DWORD64)c->Rip, b, sizeof(b));
   fprintf(stderr, "VEH: AV %s addr=0x%llX rip=%s\n",
-          ep->ExceptionRecord->ExceptionInformation[0] ? "ЗАПИСЬ" : "чтение",
+          ep->ExceptionRecord->ExceptionInformation[0] ? "WRITE" : "read",
           (unsigned long long)ep->ExceptionRecord->ExceptionInformation[1], b);
   fprintf(stderr, "  rax=%016llX rbx=%016llX rcx=%016llX rdx=%016llX\n",
           (unsigned long long)c->Rax, (unsigned long long)c->Rbx,
@@ -171,7 +171,7 @@ static LONG CALLBACK rx_veh(PEXCEPTION_POINTERS ep)
     }
   }
   __except (EXCEPTION_EXECUTE_HANDLER) {
-    fprintf(stderr, "  (стек недоступен)\n");
+    fprintf(stderr, "  (stack unavailable)\n");
   }
 
   CONTEXT cc = *c;
@@ -201,14 +201,14 @@ static LONG CALLBACK rx_veh(PEXCEPTION_POINTERS ep)
     fprintf(stderr, "  #%02d %s\n", i + 1, b);
   }
   fflush(stderr);
-  return EXCEPTION_CONTINUE_SEARCH; /* процесс всё равно падает — считаем */
+  return EXCEPTION_CONTINUE_SEARCH; /* the process crashes anyway, so count it */
 }
 
 static unsigned char *read_file(const char *path, size_t *out_size)
 {
   FILE *f = fopen(path, "rb");
   if (!f) {
-    printf("НЕ ОТКРЫТ ФАЙЛ %s\n", path);
+    printf("FILE NOT OPENED %s\n", path);
     return NULL;
   }
   fseek(f, 0, SEEK_END);
@@ -216,7 +216,7 @@ static unsigned char *read_file(const char *path, size_t *out_size)
   fseek(f, 0, SEEK_SET);
   if (n <= 0) {
     fclose(f);
-    printf("ПУСТОЙ ФАЙЛ %s\n", path);
+    printf("EMPTY FILE %s\n", path);
     return NULL;
   }
   unsigned char *buf = (unsigned char *)malloc((size_t)n);
@@ -227,7 +227,7 @@ static unsigned char *read_file(const char *path, size_t *out_size)
   if (fread(buf, 1, (size_t)n, f) != (size_t)n) {
     free(buf);
     fclose(f);
-    printf("КОРОТКОЕ ЧТЕНИЕ %s\n", path);
+    printf("SHORT READ %s\n", path);
     return NULL;
   }
   fclose(f);
@@ -237,7 +237,7 @@ static unsigned char *read_file(const char *path, size_t *out_size)
 
 int main(int argc, char **argv)
 {
-  /* Подавить диалог WER при падении, иначе серия запусков встанет. */
+  /* Suppress the WER dialog on a crash, or the run series stalls. */
   SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX);
   const char *elf_path = "build/tmp/kernel_gfx803_elf.fatbin";
   const char *dll_path = "C:\\Windows\\System32\\amdhip64.dll";
@@ -281,13 +281,13 @@ int main(int argc, char **argv)
     if (use_veh) {
       AddVectoredExceptionHandler(1, rx_veh);
     }
-    fprintf(stderr, "VEH установлен (база amdhip64=0x%llX, skipbad=%d)\n",
+    fprintf(stderr, "VEH installed (amdhip64 base=0x%llX, skipbad=%d)\n",
             (unsigned long long)g_amdhip_base, g_skip_bad);
   }
 
   g_lib = LoadLibraryA(dll_path);
   if (!g_lib) {
-    printf("НЕ ЗАГРУЖЕН РАНТАЙМ %s (err=%lu)\n", dll_path, GetLastError());
+    printf("RUNTIME NOT LOADED %s (err=%lu)\n", dll_path, GetLastError());
     return 3;
   }
   g_amdhip_base = (DWORD64)(ULONG_PTR)g_lib;
@@ -318,10 +318,10 @@ int main(int argc, char **argv)
     printf("hipModuleLoadData=%d\n", r);
     return 2;
   }
-  printf("модуль загружен (%zu Б)\n", elf_size);
+  printf("module loaded (%zu B)\n", elf_size);
   fflush(stdout);
   if (!strcmp(stage, "load")) {
-    printf("СТАДИЯ load: падений нет\n");
+    printf("STAGE load: no crashes\n");
     return 0;
   }
 
@@ -340,24 +340,24 @@ int main(int argc, char **argv)
       hipFunction_t f = NULL;
       if (p_hipModuleGetFunction(&f, mod, names[i]) == 0 && f) got++;
     }
-    printf("получено функций: %d\n", got);
+    printf("functions obtained: %d\n", got);
   }
-  printf("функция %s = %p\n", first_fn, (void *)fn);
+  printf("function %s = %p\n", first_fn, (void *)fn);
   fflush(stdout);
   if (!strcmp(stage, "get")) {
-    printf("СТАДИЯ get: падений нет\n");
+    printf("STAGE get: no crashes\n");
     return 0;
   }
 
   if (!strcmp(stage, "sync")) {
-    /* Только синхронизация, без запуска ядра: проверяем сам путь ожидания. */
+    /* Synchronization only, no kernel launch: the wait path itself is tested. */
     for (int i = 0; i < 5; i++) {
       int sr = 0;
       if (p_hipStreamSynchronize) sr = p_hipStreamSynchronize(NULL);
       printf("hipStreamSynchronize(NULL) -> %d\n", sr);
       fflush(stdout);
     }
-    printf("СТАДИЯ sync: падений нет\n");
+    printf("STAGE sync: no crashes\n");
     return 0;
   }
 
@@ -367,14 +367,14 @@ int main(int argc, char **argv)
     Sleep((DWORD)sleep_ms);
   }
   if (p_hipMalloc(&d_counter, 4096) != 0 || p_hipMalloc(&d_sums, 4096) != 0) {
-    printf("hipMalloc не удался\n");
+    printf("hipMalloc failed\n");
     return 2;
   }
   p_hipMemsetD8((hipDeviceptr_t)d_counter, 0, 4096);
   p_hipMemsetD8((hipDeviceptr_t)d_sums, 0, 4096);
   if (verify) {
-    /* Маркер: если ядро не запишет out[] (например, не смогло прочитать
-     * приватную память и упало/не выполнилось), увидим 0xEFEFEFEF. */
+    /* Marker: if the kernel never writes out[] (it could not read
+     * private memory and crashed or did not run), we see 0xEFEFEFEF. */
     p_hipMemsetD8((hipDeviceptr_t)d_sums, 0xEF, 4096);
   }
 
@@ -382,12 +382,12 @@ int main(int argc, char **argv)
   hipDeviceptr_t a1 = (hipDeviceptr_t)d_sums;
   int a2 = n_values;
 
-  /* Упакованный kernarg для варианта --extra: layout (ptr, ptr, int) = 20 Б,
-   * дальше паддинг нулями до запрошенного размера. Буфер выровнен на 16. */
+  /* Packed kernarg for the --extra variant: layout (ptr, ptr, int) = 20 B,
+   * then zero padding up to the requested size. The buffer is aligned to 16. */
   unsigned char *packed = NULL;
-  size_t extra_size_sz = (size_t)extra_size; /* HIP ждёт size_t*, а не int*: */
-                                            /* 4-байтовый int читается как 8 байт, */
-                                            /* старшая половина — мусор из стека. */
+  size_t extra_size_sz = (size_t)extra_size; /* HIP expects size_t*, not int*: */
+                                            /* a 4-byte int is read as 8 bytes, */
+                                            /* the upper half is stack garbage. */
   if (extra_size > 0) {
     packed = (unsigned char *)_aligned_malloc((size_t)extra_size, 256);
     memset(packed, 0, (size_t)extra_size);
@@ -395,7 +395,7 @@ int main(int argc, char **argv)
     memcpy(packed + 8, &a1, 8);
     memcpy(packed + 16, &a2, 4);
     if (fill_hidden && extra_size >= 280) {
-      /* Раскладка hidden-аргументов kernel_gpu_prefix_sum из метаданных:
+      /* hidden-argument layout of kernel_gpu_prefix_sum from the metadata:
        * 24/28/32 block_count(u32), 36/38/40 group_size(u16), 42/44/46 remainder(u16),
        * 64/72/80 global_offset(u64), 88 grid_dims(u16). */
       unsigned int bc[3] = {1, 1, 1};
@@ -453,14 +453,14 @@ int main(int argc, char **argv)
   }
 
   if (crashed) {
-    printf("ПОЙМАНО ИСКЛЮЧЕНИЕ 0x%08X (повтор %s)\n", crash_code,
-           retry > 0 ? "использован" : "не запрошен");
+    printf("EXCEPTION CAUGHT 0x%08X (retry %s)\n", crash_code,
+           retry > 0 ? "used" : "not requested");
     fflush(stdout);
     return (int)crash_code;
   }
 
   p_hipDeviceSynchronize();
-  printf("OK последний hipModuleLaunchKernel=%d (пропущено мусорных release: %d)\n", last_r,
+  printf("OK last hipModuleLaunchKernel=%d (garbage releases skipped: %d)\n", last_r,
          g_skipped);
   if (verify) {
     int host[8] = {0};
@@ -472,7 +472,7 @@ int main(int argc, char **argv)
     printf("\n");
   }
   if (strict && last_r != 0) {
-    printf("СТРОГИЙ РЕЖИМ: запуск вернул %d\n", last_r);
+    printf("STRICT MODE: launch returned %d\n", last_r);
     return 4;
   }
   p_hipFree(d_sums);

@@ -1,17 +1,17 @@
 @echo off
-rem CyclesRX: рендер с повторными попытками.
-rem На gfx803 драйверный HIP 5.7 иногда падает (AV в amdhip64) в completion-пути —
-rem примерно каждая вторая попытка. Скрипт перезапускает cycles.exe, пока PNG не
-rem появится на диске.
+rem CyclesRX: render with retries.
+rem On gfx803 the HIP 5.7 driver sometimes crashes (access violation in amdhip64) in
+rem the completion path, roughly every other attempt. This script restarts cycles.exe
+rem until the PNG shows up on disk.
 rem
-rem Использование:
+rem Usage:
 rem   work\render-retry.bat <scene.xml> [samples] [width] [height] [out.png]
 setlocal
 call "%~dp0env.bat" >nul || exit /b 1
 
 set "BIN=%CYCLES_BUILD_ROOT%\hip\bin\cycles.exe"
 if not exist "%BIN%" (
-  echo [render-retry] нет %BIN% — сначала work\build-hip.bat
+  echo [render-retry] missing %BIN%, run work\build-hip.bat first
   exit /b 1
 )
 

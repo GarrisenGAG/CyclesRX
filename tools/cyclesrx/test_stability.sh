@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
-# Стабильность рендера Cycles на gfx803 через Blender: N запусков подряд.
+# Cycles render stability on gfx803 through Blender: N consecutive runs.
 #
-#   bash tools/cyclesrx/test_stability.sh [N] [--json ФАЙЛ]
+#   bash tools/cyclesrx/test_stability.sh [N] [--json FILE]
 #
-# Окружение: CYCLESRX_BLENDER (каталог Blender), CYCLESRX_HIP_* (настройки шима).
-# Считает, сколько запусков дошло до картинки, сколько упало в драйвере.
+# Environment: CYCLESRX_BLENDER (Blender directory), CYCLESRX_HIP_* (shim settings).
+# Counts how many runs produced an image and how many crashed in the driver.
 #
-# С --json дополнительно пишется машинная сводка:
+# With --json a machine-readable summary is also written:
 #   {n, ok, crash, fail, times[], config{COMPAT,SERIALIZE,SINGLE_STREAM,NO_HOSTMAP},
 #    started, finished, scenes[]}
-# Без --json поведение прежнее: человекочитаемый вывод и код 0, если crash=fail=0.
+# Without --json the behavior is unchanged: human-readable output and exit code 0 if crash=fail=0.
 set -u
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -19,17 +19,17 @@ BLENDER_EXE="$BLENDER_DIR/blender.exe"
 OUTDIR="$ROOT/build/tmp/stab"
 
 usage() {
-  echo "использование: $(basename "$0") [N] [--json ФАЙЛ]"
+  echo "usage: $(basename "$0") [N] [--json FILE]"
 }
 
-# Разбор аргументов: N можно ставить до или после --json.
+# Argument parsing: N may be given before or after --json.
 N=""
 JSON=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --json)
       if [ $# -lt 2 ]; then
-        echo "ошибка: --json требует имя файла" >&2
+        echo "error: --json requires a file name" >&2
         usage >&2
         exit 2
       fi
@@ -47,13 +47,13 @@ while [ $# -gt 0 ]; do
     *)
       case "$1" in
         ''|*[!0-9]*)
-          echo "ошибка: неизвестный аргумент: $1" >&2
+          echo "error: unknown argument: $1" >&2
           usage >&2
           exit 2
           ;;
       esac
       if [ -n "$N" ]; then
-        echo "ошибка: N задан дважды" >&2
+        echo "error: N given twice" >&2
         usage >&2
         exit 2
       fi
@@ -63,14 +63,14 @@ while [ $# -gt 0 ]; do
   esac
 done
 N="${N:-8}"
-# 10# — чтобы «08» не считалось восьмеричным.
+# 10# so that "08" is not treated as octal.
 N=$((10#$N))
 
 mkdir -p "$OUTDIR"
 SELFTEST="$(cygpath -w "$HERE/selftest.py" 2>/dev/null || echo "$HERE/selftest.py")"
 
 if [ ! -x "$BLENDER_EXE" ]; then
-  echo "не найден blender.exe: $BLENDER_EXE"
+  echo "blender.exe not found: $BLENDER_EXE"
   exit 2
 fi
 
@@ -94,7 +94,7 @@ for i in $(seq 1 "$N"); do
   rc=$?
   took=$(( $(date +%s) - start ))
   times="$times $took"
-  # times[] для JSON — числа без ведущего пробела.
+  # times[] for JSON: numbers without a leading space.
   if [ -n "$times_json" ]; then
     times_json="$times_json, $took"
   else
@@ -102,22 +102,22 @@ for i in $(seq 1 "$N"); do
   fi
   if grep -q "CYCLESRX_RESULT: OK" "$log"; then
     ok=$((ok+1))
-    # Картинка есть, но процесс мог упасть на выходе (rc != 0). Это отдельный
-    # дефект: рендер удался, а teardown драйвера — нет.
+    # The image exists, but the process may have crashed on exit (rc != 0). That is a
+    # separate defect: the render succeeded, but the driver teardown did not.
     if [ "$rc" -ne 0 ]; then
       exit_bad=$((exit_bad+1))
-      printf '  %2d: OK   %3d c  (но rc=%d на выходе) %s\n' "$i" "$took" "$rc" "$(grep -o 'CYCLESRX_RESULT: OK.*' "$log" | head -1)"
+      printf '  %2d: OK   %3d c  (but rc=%d on exit) %s\n' "$i" "$took" "$rc" "$(grep -o 'CYCLESRX_RESULT: OK.*' "$log" | head -1)"
       continue
     fi
     printf '  %2d: OK   %3d c  %s\n' "$i" "$took" "$(grep -o 'CYCLESRX_RESULT: OK.*' "$log" | head -1)"
   else
     if grep -q "EXCEPTION_ACCESS_VIOLATION" "$log"; then
       crash=$((crash+1))
-      printf '  %2d: CRASH %2d c (драйвер) — %s\n' "$i" "$took" \
+      printf '  %2d: CRASH %2d c (driver) - %s\n' "$i" "$took" \
         "$(grep -m1 'Module  :' "$log" | tr -d '\r')"
     else
       fail=$((fail+1))
-      printf '  %2d: FAIL  %3d c (rc=%d) — %s\n' "$i" "$took" "$rc" \
+      printf '  %2d: FAIL  %3d c (rc=%d) - %s\n' "$i" "$took" "$rc" \
         "$(grep -m1 'CYCLESRX_RESULT' "$log" | tr -d '\r')"
     fi
   fi
@@ -126,8 +126,8 @@ done
 total=$(( $(date +%s) - start_all ))
 finished="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
-# Экранирование строки для JSON: у нас только простые значения, но кавычки
-# и обратные слэши из окружения подстрахуем.
+# JSON string escaping: we only have simple values, but escape quotes
+# and backslashes from the environment anyway.
 json_escape() {
   local s="$1"
   s="${s//\\/\\\\}"
@@ -154,8 +154,8 @@ write_json() {
       "$(json_escape "${CYCLESRX_HIP_NO_HOSTMAP:-0}")"
     printf '  "started": "%s",\n' "$started"
     printf '  "finished": "%s",\n' "$finished"
-    # Сцена у selftest одна встроенная (factory-startup); когда появится
-    # выбор сцен, сюда пойдёт список реально прогнанных.
+    # selftest has one built-in scene (factory-startup); once there is a choice of
+    # scenes, the list of scenes actually run will go here.
     printf '  "scenes": ["selftest"]\n'
     printf '}\n'
   } >"$JSON" || return 1
@@ -163,12 +163,12 @@ write_json() {
 }
 
 echo "---"
-echo "конфигурация: COMPAT=${CYCLESRX_HIP_COMPAT:-1} SERIALIZE=${CYCLESRX_HIP_SERIALIZE:-0} SINGLE_STREAM=${CYCLESRX_HIP_SINGLE_STREAM:-0} NO_HOSTMAP=${CYCLESRX_HIP_NO_HOSTMAP:-0}"
-echo "итог: ok=$ok crash=$crash fail=$fail exit_bad=$exit_bad из $N, суммарно ${total} c, попытки:${times}"
+echo "configuration: COMPAT=${CYCLESRX_HIP_COMPAT:-1} SERIALIZE=${CYCLESRX_HIP_SERIALIZE:-0} SINGLE_STREAM=${CYCLESRX_HIP_SINGLE_STREAM:-0} NO_HOSTMAP=${CYCLESRX_HIP_NO_HOSTMAP:-0}"
+echo "total: ok=$ok crash=$crash fail=$fail exit_bad=$exit_bad out of $N, ${total} s overall, attempts:${times}"
 
 if [ -n "$JSON" ]; then
   if ! write_json; then
-    echo "ошибка: не удалось записать JSON: $JSON" >&2
+    echo "error: failed to write JSON: $JSON" >&2
     exit 2
   fi
   echo "json: $JSON"

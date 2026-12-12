@@ -1,16 +1,16 @@
-// Мини-ядро для бисекции: та же форма аргументов, что у kernel_gpu_prefix_sum
-// (два device-указателя + int), но без зависимостей Cycles. Нужно, чтобы
-// проверить на 1.5-секундном репродьюсере: зависит ли падение драйвера от
-// версии код-объекта (COV4 против COV5) и от формы аргументов.
+// Mini kernel for bisection: same argument shape as kernel_gpu_prefix_sum
+// (two device pointers + int), but with no Cycles dependencies. It is here so we
+// can test on a 1.5-second reproducer whether the driver crash depends on the
+// code object version (COV4 vs COV5) or on the argument shape.
 extern "C" __device__ unsigned long __ockl_get_local_size(unsigned int);
 
 extern "C" __global__ void kernel_gpu_prefix_sum(int *counter, int *prefix_sum,
                                                  int num_values)
 {
-  /* Ветка, которую компилятор не может выбросить, но которая не исполняется:
-   * заставляет ядро реально использовать __ockl_get_local_size, а значит
-   * получить hidden_group_size_x в kernarg (как у настоящих ядер Cycles).
-   * Нужно, чтобы проверить: падает ли драйвер именно на hidden-аргументах. */
+  /* A branch the compiler cannot drop but which never runs: it forces the kernel to
+   * actually use __ockl_get_local_size, and so to get hidden_group_size_x in the
+   * kernarg (like the real Cycles kernels do). This is how we check whether the
+   * driver crashes on the hidden arguments specifically. */
   if (num_values < 0) {
     counter[0] = (int)__ockl_get_local_size(0);
   }

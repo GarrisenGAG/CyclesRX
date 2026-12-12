@@ -1,21 +1,21 @@
-﻿# CyclesRX: длинный рендер Cycles/HIP + замер утечки от пропущенных release().
+﻿# CyclesRX: long Cycles/HIP render plus a leak check on skipped release() calls.
 #
 #   .\soak_leak.ps1 -Out C:\tmp\leak.png -Minutes 120
 #
-# Запускает Blender в фоне (Cycles/HIP, 4K, 512 spp, без адаптива и денойза),
-# каждые 60 с пишет CSV: время, PrivateMemorySize64, WorkingSet64, Handles.
-# По истечении -Minutes процесс останавливается, затем читается
-# %TEMP%\cyclesrx-hook.status (одна строка key=value, ключ skipped) и
-# печатается итог: пропусков N, рост МБ/ч, байт на пропуск.
+# Starts Blender in the background (Cycles/HIP, 4K, 512 spp, no adaptive, no denoise),
+# every 60 s writes CSV: time, PrivateMemorySize64, WorkingSet64, Handles.
+# After -Minutes we stop the process, then read
+# %TEMP%\cyclesrx-hook.status (one key=value line, key skipped) and print
+# the summary: N skips, MB/h growth, bytes per skip.
 #
-# Параметры:
-#   -Blender  путь к blender.exe (по умолчанию ищется Steam/Program Files)
-#   -Out      путь к PNG; рядом появятся .csv, .log и .err.log (обязателен)
-#   -Minutes  сколько минут следить за процессом (по умолчанию 120)
-#   -IntervalSeconds  период снятия памяти, секунд (по умолчанию 60)
-#   -WarmupMinutes  сколько первых минут не учитывать в росте (по умолчанию 10)
-#   -Samples / -Width / -Height  настройки длинного рендера
-#   -StatusFile  путь к статусу шима (по умолчанию %TEMP%\cyclesrx-hook.status)
+# Options:
+#   -Blender  path to blender.exe (Steam/Program Files are searched by default)
+#   -Out      path to the PNG; .csv, .log and .err.log appear next to it (required)
+#   -Minutes  how many minutes to watch the process (120 by default)
+#   -IntervalSeconds  memory sample period, seconds (60 by default)
+#   -WarmupMinutes  leading minutes ignored when computing growth (10 by default)
+#   -Samples / -Width / -Height  long render settings
+#   -StatusFile  path to the shim status (default %TEMP%\cyclesrx-hook.status)
 [CmdletBinding()]
 param(
     [string]$Blender = '',
@@ -31,11 +31,11 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
-# UTF-8 в консоли: иначе русский текст при cp866 нечитаем.
+# UTF-8 in the console: otherwise non-ASCII text is unreadable under cp866.
 try { chcp 65001 | Out-Null } catch { }
 try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false) } catch { }
 
-# Числа в итогах — с точкой, независимо от локали (для парсинга и логов).
+# Numbers in the summary use a dot regardless of locale (for parsing and logs).
 function Format-Num {
     param([double]$Value, [string]$Spec)
     return $Value.ToString($Spec, [System.Globalization.CultureInfo]::InvariantCulture)
@@ -60,11 +60,11 @@ if (-not $Blender) {
 }
 if ($Blender -and (Test-Path $Blender -PathType Container)) { $Blender = Join-Path $Blender 'blender.exe' }
 if (-not $Blender -or -not (Test-Path $Blender -PathType Leaf)) {
-    Write-Host "[CyclesRX] не найден blender.exe: $Blender"
+    Write-Host "[CyclesRX] blender.exe not found: $Blender"
     exit 2
 }
 
-# --- пути ------------------------------------------------------------------
+# --- paths -----------------------------------------------------------------
 $Out = [System.IO.Path]::GetFullPath($Out)
 $outDir = Split-Path -Parent $Out
 if (-not $outDir) { $outDir = (Get-Location).Path }
@@ -85,10 +85,10 @@ if (-not $StatusFile) {
 if ($IntervalSeconds -lt 1) { $IntervalSeconds = 1 }
 if ($Minutes -lt 0) { $Minutes = 0 }
 
-# --- временный скрипт длинного рендера -------------------------------------
-# Отдельный файл, чтобы не возиться с кавычками --python-expr.
+# --- temporary long render script ------------------------------------------
+# A separate file to avoid quoting issues with --python-expr.
 $pyTemplate = @'
-# Создаётся soak_leak.ps1: длинный рендер Cycles/HIP для замера утечки.
+# Created by soak_leak.ps1: long Cycles/HIP render for leak measurement.
 import bpy
 
 prefs = None
@@ -102,7 +102,7 @@ if prefs is None:
             prefs = mod.preferences
             break
 if prefs is None:
-    raise RuntimeError("нет аддона cycles")
+    raise RuntimeError("no cycles add-on")
 
 prefs.compute_device_type = "HIP"
 try:
@@ -111,7 +111,7 @@ except Exception:
     pass
 hip = [d for d in prefs.devices if d.type == "HIP"]
 if not hip:
-    raise RuntimeError("нет HIP-устройства")
+    raise RuntimeError("no HIP device")
 for d in prefs.devices:
     d.use = (d.type == "HIP")
 
@@ -127,7 +127,7 @@ scene.render.resolution_percentage = 100
 scene.render.image_settings.file_format = "PNG"
 scene.render.filepath = r"__OUT__"
 bpy.ops.render.render(write_still=True)
-print("CYCLESRX_SOAK_LEAK: рендер завершён")
+print("CYCLESRX_SOAK_LEAK: render finished")
 '@
 
 $py = $pyTemplate.Replace('__SAMPLES__', [string]$Samples)
@@ -137,13 +137,13 @@ $py = $py.Replace('__OUT__', $Out)
 $pyPath = Join-Path ([System.IO.Path]::GetTempPath()) ("cyclesrx_soak_leak_{0}.py" -f $PID)
 Set-Content -Path $pyPath -Value $py -Encoding UTF8
 
-# --- запуск ----------------------------------------------------------------
+# --- launch ----------------------------------------------------------------
 Write-Host "[CyclesRX] Blender: $Blender"
-Write-Host ("[CyclesRX] рендер: {0}x{1}, {2} spp, адаптив и денойз выключены" -f $Width, $Height, $Samples)
-Write-Host ("[CyclesRX] слежение: {0} мин, память каждые {1} с" -f $Minutes, $IntervalSeconds)
+Write-Host ("[CyclesRX] render: {0}x{1}, {2} spp, adaptive and denoise off" -f $Width, $Height, $Samples)
+Write-Host ("[CyclesRX] watch: {0} min, memory every {1} s" -f $Minutes, $IntervalSeconds)
 Write-Host "[CyclesRX] CSV: $csvPath"
 
-# Шапка CSV: ровно те величины, которые потом считаются в итоге.
+# CSV header: the same values the summary works from.
 Set-Content -Path $csvPath -Value 'time,elapsed_s,private_bytes,working_set_bytes,handles' -Encoding ASCII
 
 function Write-MemorySample {
@@ -171,17 +171,17 @@ try {
     $proc = Start-Process -FilePath $Blender -ArgumentList $argLine -NoNewWindow -PassThru `
         -RedirectStandardOutput $logPath -RedirectStandardError $errPath
 } catch {
-    Write-Host ("[CyclesRX] не удалось запустить Blender: {0}" -f $_.Exception.Message)
+    Write-Host ("[CyclesRX] failed to start Blender: {0}" -f $_.Exception.Message)
     Remove-Item -Path $pyPath -Force -ErrorAction SilentlyContinue
     exit 2
 }
 if (-not $proc) {
-    Write-Host '[CyclesRX] Blender не запустился (пустой объект процесса)'
+    Write-Host '[CyclesRX] Blender did not start (empty process object)'
     Remove-Item -Path $pyPath -Force -ErrorAction SilentlyContinue
     exit 2
 }
 
-# --- слежение --------------------------------------------------------------
+# --- watch -----------------------------------------------------------------
 $sw = [System.Diagnostics.Stopwatch]::StartNew()
 $killed = $false
 try {
@@ -198,7 +198,7 @@ try {
     }
 
     if (-not $proc.HasExited) {
-        # Финальный снимок прямо перед остановкой — по нему и считается рост.
+# Final sample right before the stop: growth is measured up to this point.
         Write-MemorySample -Proc $proc -ElapsedSeconds $sw.Elapsed.TotalSeconds
         $killed = $true
         try { $proc.Kill() } catch { }
@@ -216,7 +216,7 @@ try {
 $exitCode = $null
 try { $exitCode = $proc.ExitCode } catch { $exitCode = $null }
 
-# --- CSV и статус шима -----------------------------------------------------
+# --- CSV and shim status ---------------------------------------------------
 $rows = @()
 if (Test-Path $csvPath) {
     try { $rows = @(Import-Csv -Path $csvPath) } catch { $rows = @() }
@@ -242,23 +242,23 @@ if (Test-Path $StatusFile) {
         }
         $statusTime = (Get-Item $StatusFile).LastWriteTime
         if ($statusTime -lt $startTime.AddSeconds(-5)) {
-            $statusNote = ' (файл не обновлялся в этом прогоне)'
+            $statusNote = ' (file was not updated in this run)'
         }
     } catch {
-        $statusNote = ' (не удалось прочитать)'
+        $statusNote = ' (read failed)'
     }
 }
 
-# Рост считаем после прогрева: первая инициализация Cycles/HIP добавляет
-# сотни МБ разово и без прогрева выдала бы «утечку» на ровном месте.
+# We measure growth after warmup: the first Cycles/HIP init adds hundreds
+# of MB at once, which without warmup would look like a leak out of nowhere.
 $basis = $rows
-$basisLabel = 'весь прогон'
+$basisLabel = 'whole run'
 if ($rows.Count -ge 2 -and $WarmupMinutes -gt 0) {
     $warmupSeconds = $WarmupMinutes * 60.0
     $after = @($rows | Where-Object { [double]$_.elapsed_s -ge $warmupSeconds })
     if ($after.Count -ge 2) {
         $basis = $after
-        $basisLabel = ("после прогрева {0} мин" -f $WarmupMinutes)
+        $basisLabel = ("after {0} min warmup" -f $WarmupMinutes)
     }
 }
 
@@ -281,9 +281,9 @@ if ($basis.Count -ge 2) {
     }
 }
 
-# Байт на пропуск: делим рост в окне на число пропусков за это же окно.
-# В статусе счётчик за весь процесс, поэтому оцениваем пропуски в окне
-# пропорционально времени (поток release() примерно постоянный).
+# Bytes per skip: growth in the window divided by the skips in that window.
+# The status counter covers the whole process, so we estimate the skips in the
+# window proportionally to time (the release() stream is roughly constant).
 $bytesPerSkip = $null
 if ($null -ne $skipped -and $skipped -gt 0 -and $basis.Count -ge 2 -and $rows.Count -ge 2) {
     $windowSeconds = [double]$basis[$basis.Count - 1].elapsed_s - [double]$basis[0].elapsed_s
@@ -294,35 +294,35 @@ if ($null -ne $skipped -and $skipped -gt 0 -and $basis.Count -ge 2 -and $rows.Co
     }
 }
 
-# --- итог ------------------------------------------------------------------
+# --- summary ---------------------------------------------------------------
 Write-Host ''
-Write-Host '[CyclesRX] итог:'
-Write-Host ("  длительность: {0} мин, сэмплов памяти: {1}" -f (Format-Num $sw.Elapsed.TotalMinutes 'F2'), $rows.Count)
+Write-Host '[CyclesRX] summary:'
+Write-Host ("  duration: {0} min, memory samples: {1}" -f (Format-Num $sw.Elapsed.TotalMinutes 'F2'), $rows.Count)
 if ($null -ne $mbPerHour) {
-    Write-Host ("  рост PrivateBytes: {0} МБ/ч (всего {1} МБ, {2})" -f (Format-Num $mbPerHour 'F2'), (Format-Num ($deltaPrivate / 1MB) 'F2'), $basisLabel)
-    Write-Host ("  рост WorkingSet:  {0} МБ/ч" -f (Format-Num $wsPerHour 'F2'))
+    Write-Host ("  PrivateBytes growth: {0} MB/h (total {1} MB, {2})" -f (Format-Num $mbPerHour 'F2'), (Format-Num ($deltaPrivate / 1MB) 'F2'), $basisLabel)
+    Write-Host ("  WorkingSet growth:  {0} MB/h" -f (Format-Num $wsPerHour 'F2'))
 } else {
-    Write-Host '  рост: недостаточно данных (нужно >= 2 сэмплов)'
+    Write-Host '  growth: not enough data (>= 2 samples needed)'
 }
 
 $instText = 'installed=?'
 if ($null -ne $installed) { $instText = "installed=$installed" }
 if ($null -ne $skipped) {
-    Write-Host ("  пропусков release(): {0} ({1}){2}" -f $skipped, $instText, $statusNote)
+    Write-Host ("  skipped release(): {0} ({1}){2}" -f $skipped, $instText, $statusNote)
     if ($null -ne $bytesPerSkip) {
-        Write-Host ("  байт на пропуск: {0}" -f (Format-Num $bytesPerSkip 'F0'))
+        Write-Host ("  bytes per skip: {0}" -f (Format-Num $bytesPerSkip 'F0'))
     } else {
-        Write-Host '  байт на пропуск: н/д (пропусков нет)'
+        Write-Host '  bytes per skip: n/a (no skips)'
     }
 } else {
-    Write-Host ("  пропусков release(): н/д (нет файла {0} или ключа skipped){1}" -f $StatusFile, $statusNote)
+    Write-Host ("  skipped release(): n/a (no file {0} or no skipped key){1}" -f $StatusFile, $statusNote)
 }
 
-# --- код возврата ----------------------------------------------------------
-# 0 — прогон и замер состоялись; 1 — Blender упал сам; 2 — нет данных хука.
+# --- return code -----------------------------------------------------------
+# 0: the run and the sampling happened; 1: Blender crashed by itself; 2: no hook data.
 $rc = 0
 if (-not $killed -and $null -ne $exitCode -and $exitCode -ne 0) {
-    Write-Host ("[CyclesRX] Blender завершился с кодом {0} (см. {1})" -f $exitCode, $errPath)
+    Write-Host ("[CyclesRX] Blender exited with code {0} (see {1})" -f $exitCode, $errPath)
     $rc = 1
 }
 if ($null -eq $skipped -and $rc -eq 0) { $rc = 2 }

@@ -1,2 +1,2 @@
-/* Заглушка <cmath> — см. math.h рядом. */
+/* <cmath> stub, see math.h next to it. */
 #pragma once

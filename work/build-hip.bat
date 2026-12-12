@@ -1,11 +1,11 @@
 @echo off
-rem Сборка Cycles с HIP-бекендом под gfx803 (после установки тулчейна и патчей).
+rem Build Cycles with the HIP backend for gfx803 (after the toolchain install and patches).
 call "%~dp0env.bat" || exit /b 1
 
 set "BUILD=%CYCLES_BUILD_ROOT%\hip"
 if not exist "%CYCLESRX_HIP_SDK%\bin\clang++.exe" (
-  echo [build-hip] HIP SDK не найден: %CYCLESRX_HIP_SDK%
-  echo            поставь HIP SDK / собери тулчейн, см. docs/06-build-windows.md
+  echo [build-hip] HIP SDK not found: %CYCLESRX_HIP_SDK%
+  echo            install the HIP SDK / build the toolchain, see docs/06-build-windows.md
   exit /b 1
 )
 
@@ -29,13 +29,13 @@ if errorlevel 1 exit /b 1
 cmake --build "%BUILD%" --config Release -j 8
 if errorlevel 1 exit /b 1
 
-rem Standalone собран как HIP6-клиент (hipew6 -> amdhip64_6.dll): кладём шим
-rem рядом с cycles.exe, иначе он загрузит драйвер напрямую и потеряет обход
-rem падений. Системный файл шим находит сам, по абсолютному пути.
+rem Standalone builds as a HIP6 client (hipew6 -> amdhip64_6.dll), so we put the shim
+rem next to cycles.exe. Otherwise it loads the driver directly and loses the crash
+rem workaround. The shim finds the system file on its own, by absolute path.
 copy /y "%~dp0..\tools\cyclesrx\hip_shim\amdhip64_6.dll" "%BUILD%\bin\amdhip64_6.dll" >nul
 if errorlevel 1 (
-  echo [build-hip] предупреждение: не удалось положить шим рядом с cycles.exe
+  echo [build-hip] warning: could not copy the shim next to cycles.exe
 )
 
 echo.
-echo [build-hip] готово: %BUILD%\bin\cycles.exe
+echo [build-hip] done: %BUILD%\bin\cycles.exe

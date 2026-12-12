@@ -1,4 +1,4 @@
-"""Пиксельная разница двух PNG (для проверки детерминизма рендера).
+"""Pixel difference of two PNGs (to check render determinism).
 
   blender -b --factory-startup --python bench/rx_pngdiff.py -- a.png b.png
 """
@@ -17,7 +17,7 @@ if pa.size != pb.size:
     sys.exit(0)
 d = np.abs(pa - pb)
 mask = np.ones(d.size, dtype=bool)
-mask[3::4] = False  # альфа не интересна
+mask[3::4] = False  # alpha is not of interest
 d = d[mask]
 print("DIFF max=%.6f mean=%.9f nonzero=%d of %d (%.2f%%)"
       % (float(d.max()), float(d.mean()), int((d > 0).sum()), d.size,

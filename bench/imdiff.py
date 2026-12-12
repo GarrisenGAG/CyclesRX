@@ -18,15 +18,15 @@ print("PAIR shapes", a.shape, b.shape)
 d = np.abs(a - b)
 lum = d.mean(-1)
 print("MAX %.4f  MEAN %.5f  P99 %.4f  P999 %.4f" % (d.max(), d.mean(), np.percentile(lum, 99), np.percentile(lum, 99.9)))
-# где самые большие отличия
+# where the biggest differences are
 flat = lum.ravel()
 idx = np.argsort(flat)[-5:][::-1]
 h, w = lum.shape
 print("worst pixels:", [(int(i // w), int(i % w), round(float(flat[i]), 4)) for i in idx])
-# доля пикселей с отличием больше порогов
+# share of pixels that differ by more than each threshold
 for t in (0.02, 0.05, 0.1, 0.2):
     print("diff>%.2f: %.4f%%" % (t, 100 * (lum > t).mean()))
-# карта отличий (усиленная), в sRGB-виде
+# difference map (amplified), in sRGB
 heat = np.clip(lum * 8.0, 0, 1)
 rgba = np.ones((h, w, 4), dtype=np.float32)
 rgba[..., 0] = heat

@@ -1,24 +1,25 @@
 #!/usr/bin/env python3
-"""Генератор прослоек для amdhip64_6.dll (CyclesRX HIP shim).
+"""Generator of shims for amdhip64_6.dll (CyclesRX HIP shim).
 
-Blender 5.3 собирает Cycles против HIP 6 (hipew6): грузит `amdhip64_6.dll` и
-требует ровно 125 функций, включая `hipGetDevicePropertiesR0600` (её в HIP 5.7
-нет) и раскладку `hipDeviceProp_t` версии 6. Драйверный рантайм на старых
-Radeon — HIP 5.7 (`C:\\Windows\\System32\\amdhip64.dll`): он исполняет код-объекты
-gfx803, но экспортирует 124 из 125 имён и понимает только раскладку HIP 5.
+Blender 5.3 builds Cycles against HIP 6 (hipew6): it loads `amdhip64_6.dll` and
+requires exactly 125 functions, including `hipGetDevicePropertiesR0600` (absent
+in HIP 5.7) and the version 6 layout of `hipDeviceProp_t`. The driver runtime on
+older Radeon cards is HIP 5.7 (`C:\\Windows\\System32\\amdhip64.dll`): it executes
+gfx803 code objects but exports 124 of the 125 names and understands only the
+HIP 5 layout.
 
-Скрипт читает заголовки hipew из дерева Cycles и генерирует:
-  gen/rx_hipew6.h      — hipew6.h без объявлений extern-переменных
-  gen/rx_api6.h        — hipew.h (HIP 6) без extern, с подтянутым rx_hipew6.h
-  gen/shim_forward.c   — 108 функций-форвардеров на реальный amdhip64.dll
-                         (сигнатуры берутся из typedef'ов, компилятор проверяет)
-  gen/rx_attrs.h       — значения hipDeviceAttribute_t (HIP 6) и карта
-                         «HIP 6 → HIP 5» по именам
-  gen/shim_exports.def — манифест экспортов (справочно)
-  gen/rx_signatures.txt — прототипы локальных функций (для сверки)
+The script reads the hipew headers from the Cycles tree and generates:
+  gen/rx_hipew6.h      - hipew6.h without the extern variable declarations
+  gen/rx_api6.h        - hipew.h (HIP 6) without extern, with rx_hipew6.h pulled in
+  gen/shim_forward.c   - 108 forwarder functions to the real amdhip64.dll
+                         (signatures come from the typedefs, the compiler checks them)
+  gen/rx_attrs.h       - hipDeviceAttribute_t values (HIP 6) and the
+                         "HIP 6 -> HIP 5" map by name
+  gen/shim_exports.def - export manifest (for reference)
+  gen/rx_signatures.txt - prototypes of the local functions (for cross-checking)
 
-Использование:
-  python gen_shim.py [--cycles <путь к work/cycles>]
+Usage:
+  python gen_shim.py [--cycles <path to work/cycles>]
 """
 
 import argparse
@@ -29,7 +30,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_CYCLES = os.path.abspath(os.path.join(HERE, "..", "..", "..", "work", "cycles"))
 
-# Функции, которые шим реализует сам (всё остальное — форвардер).
+# Functions the shim implements itself (everything else is a forwarder).
 LOCAL = [
     "hipGetDevicePropertiesR0600",
     "hipDeviceGetAttribute",
@@ -56,7 +57,7 @@ LOCAL = [
     "hipModuleLoadData",
     "hipModuleGetFunction",
 ]
-# Имя HIP 5.7 для свойств устройства (в hipew6 его нет — форвардер руками).
+# The HIP 5.7 name for device properties (absent in hipew6, forwarder by hand).
 EXTRA_FORWARD = ["hipGetDeviceProperties"]
 
 SKIP_ATTRS = {"hipDeviceAttributeCudaCompatibleBegin", "hipDeviceAttributeCudaCompatibleEnd",
@@ -80,10 +81,10 @@ def strip_externs(text):
 
 
 def parse_enum(text, enum_name):
-    """name -> value для C-enum'а с неявными значениями."""
+    """name -> value for a C enum with implicit values."""
     m = re.search(r"enum\s+" + re.escape(enum_name) + r"\s*\{(.*?)\}", text, flags=re.S)
     if not m:
-        raise SystemExit("enum %s не найден" % enum_name)
+        raise SystemExit("enum %s not found" % enum_name)
     body = strip_comments(m.group(1))
     out = {}
     value = 0
@@ -108,7 +109,7 @@ def parse_enum(text, enum_name):
 
 
 def parse_typedefs(text):
-    """hipName -> (ret, params) из hipew.h."""
+    """hipName -> (ret, params) from hipew.h."""
     text = strip_comments(text)
     out = {}
     pat = r"typedef\s+([A-Za-z_][A-Za-z0-9_\s\*]*?)\s+HIPAPI\s+t(hip\w+)\s*\(([^;]*?)\)\s*;"
@@ -185,8 +186,8 @@ def emit_forwarder(name, ret, params):
         out.append("    return hipErrorNotSupported;")
         out.append("  }")
         if name in INTEROP_API:
-            # interop-вызовы видны в журнале: по ним проверяется, что вьюпорт
-            # действительно пошёл путём регистрации PBO, а не копированием
+            # interop calls are visible in the log: they are what shows that the
+            # viewport really took the PBO registration path and not copying
             out.append("  {")
             out.append("    static int seen;")
             out.append("    hipError_t rc = rx_fw_%s(%s);" % (name, argl))
@@ -220,22 +221,22 @@ def main(argv=None):
     os.makedirs(gen, exist_ok=True)
     local_set = set(LOCAL)
 
-    # --- заголовки типов --------------------------------------------------
+    # --- type headers ----------------------------------------------------
     h6 = strip_externs(hipew6)
     h6 = re.sub(r"^[ \t]*#define[ \t]+hipGetDeviceProperties[ \t]+hipGetDevicePropertiesR0600[^\n]*\n",
                 "", h6, flags=re.M)
     with open(os.path.join(gen, "rx_hipew6.h"), "w", encoding="utf-8", newline="\n") as f:
-        f.write("/* Сгенерировано gen_shim.py из hipew6.h — не править вручную. */\n" + h6)
+        f.write("/* Generated by gen_shim.py from hipew6.h - do not edit by hand. */\n" + h6)
 
     h_api = strip_externs(hipew_h)
     h_api = re.sub(r"#[ \t]*ifdef[ \t]+WITH_HIP_SDK_5.*?#[ \t]*endif[^\n]*\n",
                    '#include "rx_hipew6.h"\n', h_api, flags=re.S)
     with open(os.path.join(gen, "rx_api6.h"), "w", encoding="utf-8", newline="\n") as f:
-        f.write("/* Сгенерировано gen_shim.py из hipew.h — не править вручную. */\n" + h_api)
+        f.write("/* Generated by gen_shim.py from hipew.h - do not edit by hand. */\n" + h_api)
 
-    # --- .def (справочный манифест) ---------------------------------------
-    lines = ["; Сгенерировано gen_shim.py — справочный манифест экспортов.",
-             "; В линковке не участвует: экспорт задаётся __declspec(dllexport).",
+    # --- .def (reference manifest) ---------------------------------------
+    lines = ["; Generated by gen_shim.py - reference export manifest.",
+             "; Not used in linking: the export is set by __declspec(dllexport).",
              "LIBRARY amdhip64_6",
              "EXPORTS"]
     for name in required:
@@ -243,11 +244,11 @@ def main(argv=None):
     with open(os.path.join(gen, "shim_exports.def"), "w", encoding="utf-8", newline="\r\n") as f:
         f.write("\n".join(lines) + "\n")
 
-    # --- атрибуты ---------------------------------------------------------
+    # --- attributes ------------------------------------------------------
     a5 = {n: v for n, v in parse_enum(hipew5, "hipDeviceAttribute_t").items() if n not in SKIP_ATTRS}
     a6 = {n: v for n, v in parse_enum(hipew6, "hipDeviceAttribute_t").items() if n not in SKIP_ATTRS}
 
-    out = ["/* Сгенерировано gen_shim.py — не править вручную. */", "#pragma once", ""]
+    out = ["/* Generated by gen_shim.py - do not edit by hand. */", "#pragma once", ""]
     for n, v in a6.items():
         out.append("#define RX6_ATTR_%s %d" % (n[len("hipDeviceAttribute"):], v))
     out.append("")
@@ -277,18 +278,18 @@ def main(argv=None):
     with open(os.path.join(gen, "rx_attrs.h"), "w", encoding="utf-8", newline="\n") as f:
         f.write("\n".join(out) + "\n")
 
-    # --- форвардеры -------------------------------------------------------
+    # --- forwarders ------------------------------------------------------
     fwd_names = [n for n in required if n not in local_set and n in typedefs]
     no_typedef = [n for n in required if n not in local_set and n not in typedefs
                   and n not in EXTRA_FORWARD]
     if no_typedef:
-        print("ВНИМАНИЕ: форвардер без typedef: %s" % no_typedef, file=sys.stderr)
+        print("WARNING: forwarder without a typedef: %s" % no_typedef, file=sys.stderr)
 
-    parts = ["/* Сгенерировано gen_shim.py — не править вручную.",
+    parts = ["/* Generated by gen_shim.py - do not edit by hand.",
              " *",
-             " * Форвардеры на реальный драйверный amdhip64.dll (HIP 5.7).",
-             " * Сигнатуры взяты из typedef'ов hipew.h, поэтому каждая проверяется",
-             " * компилятором: несовпадение с заголовком = ошибка сборки.",
+             " * Forwarders to the real driver amdhip64.dll (HIP 5.7).",
+             " * Signatures are taken from the typedefs of hipew.h, so each one is",
+             " * checked by the compiler: a mismatch with the header means a build error.",
              " */",
              '#include "rx_api6.h"',
              "",
@@ -319,21 +320,21 @@ def main(argv=None):
     with open(os.path.join(gen, "shim_forward.c"), "w", encoding="utf-8", newline="\n") as f:
         f.write("\n".join(parts))
 
-    # --- прототипы локальных функций (для сверки) -------------------------
+    # --- prototypes of the local functions (for cross-checking) ------------
     sig = []
     for name in LOCAL:
         if name in typedefs:
             ret, params = typedefs[name]
             sig.append("%s %s(%s);" % (ret, name, params))
         else:
-            sig.append("/* %s: реализуется в shim.c вручную */" % name)
+            sig.append("/* %s: implemented in shim.c by hand */" % name)
     with open(os.path.join(gen, "rx_signatures.txt"), "w", encoding="utf-8", newline="\n") as f:
         f.write("\n".join(sig) + "\n")
 
-    print("экспортов всего: %d, локальных: %d, форвардеров: %d"
+    print("exports total: %d, local: %d, forwarders: %d"
           % (len(required), len(local_set), len(fwd_names) + len(EXTRA_FORWARD)))
-    print("атрибутов HIP 6: %d, без пары в HIP 5: %d" % (len(a6), len(unknown)))
-    print("без пары: %s" % ", ".join(unknown[:12]))
+    print("HIP 6 attributes: %d, without a HIP 5 counterpart: %d" % (len(a6), len(unknown)))
+    print("without a counterpart: %s" % ", ".join(unknown[:12]))
     return 0
 
 

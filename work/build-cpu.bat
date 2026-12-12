@@ -1,5 +1,5 @@
 @echo off
-rem Сборка Cycles standalone в CPU-конфигурации (эталон корректности).
+rem Build Cycles standalone in the CPU configuration (correctness reference).
 call "%~dp0env.bat" || exit /b 1
 
 set "BUILD=%CYCLES_BUILD_ROOT%\cpu"
@@ -26,4 +26,4 @@ cmake --build "%BUILD%" --config Release -j 8
 if errorlevel 1 exit /b 1
 
 echo.
-echo [build-cpu] готово: %BUILD%\bin\cycles.exe
+echo [build-cpu] done: %BUILD%\bin\cycles.exe

@@ -1,23 +1,24 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
-"""Готовит копию HIP SDK, в которой биткод собран под COV4.
+"""Prepares a copy of the HIP SDK in which the bitcode is built for COV4.
 
-Зачем: драйверный HIP 5.7 на gfx803 ломается на код-объектах COV5 — ядра, у
-которых в метаданных есть hidden-аргументы COV5, валят драйвер в
-`amdhip64+0x3A8D72` (`release()` по испорченному указателю). Проверено
-минимальным примером: COV5-ядро с hidden-аргументами — 7/8 падений, то же ядро
-в COV4 (hidden-аргументов 7 вместо 15, kernarg 80 вместо 280) — 8/8 успехов.
+Why: the driver HIP 5.7 on gfx803 breaks on COV5 code objects: kernels whose
+metadata has COV5 hidden arguments crash the driver in
+`amdhip64+0x3A8D72` (`release()` on a corrupted pointer). Verified with a
+minimal example: a COV5 kernel with hidden arguments gives 7/8 crashes, the same
+kernel in COV4 (7 hidden arguments instead of 15, kernarg 80 instead of 280)
+gives 8/8 successes.
 
-Проблема: `clang++ -mcode-object-version=4` не работает, потому что
-`amdgcn\\bitcode\\*.bc` в SDK собраны с module flag `amdgpu_code_object_version =
-500` (COV5) и линковщик отказывается смешивать версии.
+Problem: `clang++ -mcode-object-version=4` does not work because
+`amdgcn\\bitcode\\*.bc` in the SDK is built with the module flag `amdgpu_code_object_version =
+500` (COV5) and the linker refuses to mix versions.
 
-Решение: копируем `amdgcn/bitcode` в отдельный каталог, правим в каждом .bc флаг
-500 → 400 через llvm-dis/llvm-as, и делаем «поддельный» корень SDK: `amdgcn` —
-наш, `bin`/`include`/`lib` — junction'ы на настоящий SDK. Дальше сборка идёт с
-`CYCLESRX_HIP_SDK=<этот каталог>` и `--code-object-version=4`.
+Solution: copy `amdgcn/bitcode` to a separate directory, change the flag
+500 -> 400 in each .bc through llvm-dis/llvm-as, and make a "fake" SDK root:
+`amdgcn` is ours, `bin`/`include`/`lib` are junctions to the real SDK. Then the
+build runs with `CYCLESRX_HIP_SDK=<this directory>` and `--code-object-version=4`.
 
-Пример:
+Example:
   python tools/cyclesrx/make_cov4_sdk.py
   set CYCLESRX_HIP_SDK=C:\\...\\build\\tmp\\rocm57_cov4
   python tools/cyclesrx/build_kernel.py --blender "C:\\...\\Blender" ^
@@ -35,15 +36,15 @@ DEFAULT_SDK = r"C:\Program Files\AMD\ROCm\5.7"
 
 
 def run(cmd):
-    # Вывод инструментов Windows бывает в CP866/OEM, поэтому декодируем терпимо:
-    # иначе subprocess падает на UnicodeDecodeError при print(stderr).
+    # Output of Windows tools may be in CP866/OEM, so decode tolerantly:
+    # otherwise subprocess fails with UnicodeDecodeError when printing stderr.
     return subprocess.run(cmd, capture_output=True, text=True,
                           encoding="utf-8", errors="replace")
 
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--sdk", default=DEFAULT_SDK, help="настоящий HIP SDK")
+    ap.add_argument("--sdk", default=DEFAULT_SDK, help="the real HIP SDK")
     ap.add_argument("--out", default=os.path.join(ROOT, "build", "tmp", "rocm57_cov4"))
     args = ap.parse_args()
 
@@ -53,7 +54,7 @@ def main():
     llvm_as = os.path.join(sdk, "bin", "llvm-as.exe")
     for tool in (llvm_dis, llvm_as):
         if not os.path.isfile(tool):
-            print("нет %s" % tool)
+            print("missing %s" % tool)
             return 2
 
     src_bc = os.path.join(sdk, "amdgcn", "bitcode")
@@ -85,14 +86,14 @@ def main():
         r = run([llvm_as, ll, "-o", path])
         os.remove(ll)
         if r.returncode != 0:
-            print("  не удалось вернуть в биткод: %s (%s)" % (name, r.stderr.strip()[:120]))
+            print("  failed to convert back to bitcode: %s (%s)" % (name, r.stderr.strip()[:120]))
             skipped += 1
             continue
         patched += 1
 
-    print("биткод: пропатчено %d, пропущено %d" % (patched, skipped))
+    print("bitcode: patched %d, skipped %d" % (patched, skipped))
 
-    # junction'ы на настоящий SDK (Windows): bin, include, lib
+    # junctions to the real SDK (Windows): bin, include, lib
     for sub in ("bin", "include", "lib"):
         link = os.path.join(out, sub)
         target = os.path.join(sdk, sub)
@@ -100,15 +101,15 @@ def main():
             run(["cmd", "/c", "rmdir", link])
         r = run(["cmd", "/c", "mklink", "/J", link, target])
         if r.returncode != 0:
-            # запасной вариант через PowerShell
+            # fallback through PowerShell
             ps = ("New-Item -ItemType Junction -Path '%s' -Target '%s' | Out-Null"
                   % (link.replace("'", "''"), target.replace("'", "''")))
             r = run(["powershell", "-NoProfile", "-Command", ps])
             if r.returncode != 0:
-                print("  junction %s не создан: %s" % (sub, r.stderr.strip()[:120]))
+                print("  junction %s not created: %s" % (sub, r.stderr.strip()[:120]))
 
-    print("готово: %s" % out)
-    print("дальше: set CYCLESRX_HIP_SDK=%s" % out)
+    print("done: %s" % out)
+    print("next: set CYCLESRX_HIP_SDK=%s" % out)
     return 0
 
 

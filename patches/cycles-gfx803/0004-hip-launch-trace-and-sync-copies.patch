@@ -33,7 +33,7 @@ index a097017..9c5df7f 100644
        break;
    }
  
-+  /* CyclesRX debug: трассировка запусков ядер (CYCLESRX_TRACE_LAUNCH=1). */
++  /* CyclesRX debug: kernel launch tracing (CYCLESRX_TRACE_LAUNCH=1). */
 +  if (getenv("CYCLESRX_TRACE_LAUNCH") != nullptr) {
 +    fprintf(stderr,
 +            "[launch] kernel=%d blocks=%d threads=%d shared=%d work=%d\n",
@@ -53,8 +53,8 @@ index a097017..9c5df7f 100644
  
    const HIPContextScope scope(hip_device_);
 -  assert_success(hipStreamSynchronize(hip_stream_), "synchronize");
-+  /* CyclesRX: поллинг вместо блокирующего ожидания — падение возникает в
-+   * completion-пути драйвера, поллинг его обходит. */
++  /* CyclesRX: polling instead of a blocking wait. The crash happens in the
++   * driver completion path, polling goes around it. */
 +  int spins = 0;
 +  while (true) {
 +    const hipError_t result = hipStreamQuery(hip_stream_);
@@ -80,8 +80,8 @@ index a097017..9c5df7f 100644
    assert(mem.host_pointer != nullptr);
  
 -  /* Copy memory to device. */
-+  /* Copy memory to device. CyclesRX: синхронные копии — в асинхронном threadpool
-+   * драйвера на gfx803 гонка, роняющая amdhip64.dll. */
++  /* Copy memory to device. CyclesRX: synchronous copies, the asynchronous
++   * threadpool on gfx803 has a race that takes amdhip64.dll down. */
    const HIPContextScope scope(hip_device_);
 -  assert_success(
 -      hipMemcpyHtoDAsync((hipDeviceptr_t)d_ptr, mem.host_pointer, mem.memory_size(), hip_stream_),
@@ -96,7 +96,7 @@ index a097017..9c5df7f 100644
    assert(mem.host_pointer != nullptr);
  
 -  /* Copy memory from device. */
-+  /* Copy memory from device. CyclesRX: синхронная копия, см. copy_to_device. */
++  /* Copy memory from device. CyclesRX: synchronous copy, see copy_to_device. */
    const HIPContextScope scope(hip_device_);
    assert_success(
 -      hipMemcpyDtoHAsync(

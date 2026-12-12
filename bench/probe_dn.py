@@ -1,4 +1,4 @@
-"""Проба GPU-денойза OIDN (флаг denoising_use_gpu) на gfx803.
+"""Probe OIDN GPU denoising (denoising_use_gpu flag) on gfx803.
 
   probe_dn.py <GPU|CPU> <out.png>
 """

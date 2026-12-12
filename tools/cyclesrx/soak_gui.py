@@ -1,24 +1,24 @@
-"""Длительный GUI-соак Cycles на gfx803: рендеры по таймеру и замер памяти.
+"""Long GUI Cycles soak on gfx803: timed renders and memory sampling.
 
-Запуск (GUI-режим, без -b):
+Run (GUI mode, without -b):
 
     blender.exe --factory-startup --python soak_gui.py -- --duration 480 --interval 5
 
-Скрипт включает HIP-устройство, переводит 3D-вьюпорт в Rendered и каждые
---interval минут рендерит кадр в PNG. На каждый рендер в CSV пишется строка:
-время, прошедшие секунды, PrivateBytes и WorkingSet процесса (ctypes + psapi),
-число сэмплов, результат. По истечении --duration минут Blender штатно
-завершается с кодом 0.
+The script turns on the HIP device, sets the 3D viewport to Rendered and
+renders a frame to PNG every --interval minutes. Each render adds one CSV
+row: time, elapsed seconds, PrivateBytes and WorkingSet of the process
+(ctypes + psapi), sample count, result. After --duration minutes Blender
+exits normally with code 0.
 
-Параметры (только после '--'):
-  --duration МИН   сколько всего работать (по умолчанию 60)
-  --interval МИН   пауза между рендерами (по умолчанию 5)
-  --out КАТАЛОГ    куда писать PNG и CSV (по умолчанию %TEMP%\\cyclesrx-soak)
-  --samples N      сэмплов на кадр (по умолчанию 16)
-  --width N        ширина кадра (по умолчанию 640)
-  --height N       высота кадра (по умолчанию 400)
+Options (only after '--'):
+  --duration MIN   total run time (60 by default)
+  --interval MIN   pause between renders (5 by default)
+  --out DIR        where to write PNG and CSV (default %TEMP%\\cyclesrx-soak)
+  --samples N      samples per frame (16 by default)
+  --width N        frame width (640 by default)
+  --height N       frame height (400 by default)
 
-Внешних модулей нет: argparse, csv, ctypes, datetime, os, sys, time, traceback.
+No external modules: argparse, csv, ctypes, datetime, os, sys, time, traceback.
 """
 
 import argparse
@@ -32,8 +32,8 @@ import traceback
 
 import bpy
 
-# На Windows консоль Blender может быть в cp866/cp1251 — не даём печати
-# русских строк уронить соак из-за UnicodeEncodeError.
+# On Windows the Blender console may be cp866/cp1251: do not let printing
+# non-ASCII strings crash the soak with UnicodeEncodeError.
 for _stream in (sys.stdout, sys.stderr):
     _reconfigure = getattr(_stream, "reconfigure", None)
     if _reconfigure is None:
@@ -43,20 +43,20 @@ for _stream in (sys.stdout, sys.stderr):
     except Exception:  # noqa: BLE001
         pass
 
-# В фоновом режиме вьюпорта нет, а соак задуман как GUI-нагрузка.
+# Background mode has no viewport, and this soak is a GUI load by design.
 if bpy.app.background:
-    print("CYCLESRX_SOAK: FAIL нужен GUI-режим (запускать без -b)")
+    print("CYCLESRX_SOAK: FAIL GUI mode required (run without -b)")
     sys.stdout.flush()
     os._exit(2)
 
 
 def local_now():
-    """Текущее локальное время в ISO 8601 (с часовым поясом)."""
+    """Current local time in ISO 8601 (with time zone)."""
     return datetime.datetime.now().astimezone().isoformat(timespec="seconds")
 
 
 def script_argv():
-    """Аргументы после '--'; всё до него — аргументы самого Blender."""
+    """Arguments after '--'; everything before it belongs to Blender itself."""
     if "--" in sys.argv:
         return sys.argv[sys.argv.index("--") + 1:]
     return []
@@ -65,37 +65,37 @@ def script_argv():
 def parse_args():
     parser = argparse.ArgumentParser(
         prog="soak_gui.py",
-        description="CyclesRX: GUI-соак Cycles/HIP с рендерами и замером памяти.",
+        description="CyclesRX: GUI soak of Cycles/HIP with renders and memory sampling.",
     )
-    parser.add_argument("--duration", type=float, default=60.0, metavar="МИН",
-                        help="сколько всего работать, минут (по умолчанию 60)")
-    parser.add_argument("--interval", type=float, default=5.0, metavar="МИН",
-                        help="пауза между рендерами, минут (по умолчанию 5)")
+    parser.add_argument("--duration", type=float, default=60.0, metavar="MIN",
+                        help="total run time, minutes (60 by default)")
+    parser.add_argument("--interval", type=float, default=5.0, metavar="MIN",
+                        help="pause between renders, minutes (5 by default)")
     parser.add_argument("--out", default=os.path.join(
                             os.environ.get("TEMP", "."), "cyclesrx-soak"),
-                        metavar="КАТАЛОГ", help="каталог для PNG и CSV")
+                        metavar="DIR", help="directory for PNG and CSV")
     parser.add_argument("--samples", type=int, default=16, metavar="N",
-                        help="сэмплов на кадр (по умолчанию 16)")
+                        help="samples per frame (16 by default)")
     parser.add_argument("--width", type=int, default=640, metavar="N",
-                        help="ширина кадра (по умолчанию 640)")
+                        help="frame width (640 by default)")
     parser.add_argument("--height", type=int, default=400, metavar="N",
-                        help="высота кадра (по умолчанию 400)")
+                        help="frame height (400 by default)")
     return parser.parse_args(script_argv())
 
 
 try:
     ARGS = parse_args()
 except SystemExit as ex:
-    # argparse уже напечатал ошибку/справку; закрываем Blender с тем же кодом.
+    # argparse has already printed the error/help; quit Blender with the same code.
     os._exit(ex.code if isinstance(ex.code, int) else 2)
 
 if (ARGS.duration < 0 or ARGS.interval <= 0 or ARGS.samples < 1
         or ARGS.width < 16 or ARGS.height < 16):
-    print("CYCLESRX_SOAK: FAIL некорректные параметры (duration>=0, interval>0, "
+    print("CYCLESRX_SOAK: FAIL invalid options (duration>=0, interval>0, "
           "samples>=1, width/height>=16)")
     os._exit(2)
 
-# Состояние соака. Числа и строки, чтобы не заводить лишних сущностей.
+# Soak state. Plain numbers and strings, no extra classes.
 STATE = {
     "start": time.monotonic(),
     "configured": False,
@@ -113,7 +113,7 @@ STATE = {
 
 
 class _PROCESS_MEMORY_COUNTERS_EX(ctypes.Structure):
-    """PROCESS_MEMORY_COUNTERS_EX из psapi.h (x64)."""
+    """PROCESS_MEMORY_COUNTERS_EX from psapi.h (x64)."""
     _fields_ = [
         ("cb", ctypes.c_ulong),
         ("PageFaultCount", ctypes.c_ulong),
@@ -130,10 +130,10 @@ class _PROCESS_MEMORY_COUNTERS_EX(ctypes.Structure):
 
 
 class ProcessMemory:
-    """PrivateBytes и WorkingSet текущего процесса через psapi.dll.
+    """PrivateBytes and WorkingSet of the current process via psapi.dll.
 
-    PrivateUsage — это и есть Private Bytes (commit charge процесса).
-    Если psapi недоступен, read() возвращает (0, 0), соак продолжается.
+    PrivateUsage is Private Bytes: the commit charge of the process.
+    If psapi is unavailable, read() returns (0, 0) and the soak continues.
     """
 
     def __init__(self):
@@ -153,10 +153,10 @@ class ProcessMemory:
             self._psapi.GetProcessMemoryInfo.restype = ctypes.c_int
             self.ok = True
         except Exception as ex:  # noqa: BLE001
-            print("CYCLESRX_SOAK: psapi недоступен: %s" % ex)
+            print("CYCLESRX_SOAK: psapi unavailable: %s" % ex)
 
     def read(self):
-        """Возвращает (PrivateBytes, WorkingSet) в байтах или (0, 0)."""
+        """Returns (PrivateBytes, WorkingSet) in bytes, or (0, 0)."""
         if not self.ok:
             return (0, 0)
         try:
@@ -174,7 +174,7 @@ MEM = ProcessMemory()
 
 
 def cycles_prefs():
-    """Настройки аддона Cycles (как в selftest.py)."""
+    """Cycles add-on preferences (same as in selftest.py)."""
     addons = bpy.context.preferences.addons
     for key in ("cycles", "Cycles"):
         if key in addons:
@@ -186,7 +186,7 @@ def cycles_prefs():
 
 
 def view3d_spaces():
-    """Все пространства VIEW_3D во всех окнах."""
+    """All VIEW_3D spaces in all windows."""
     out = []
     for win in bpy.context.window_manager.windows:
         for area in win.screen.areas:
@@ -198,7 +198,7 @@ def view3d_spaces():
 
 
 def force_rendered():
-    """Перевести все 3D-вьюпорты в Rendered; вернуть число вьюпортов."""
+    """Set every 3D viewport to Rendered and return how many there were."""
     count = 0
     for space in view3d_spaces():
         try:
@@ -211,10 +211,10 @@ def force_rendered():
 
 
 def configure():
-    """HIP + Cycles/GPU + Rendered. Возвращает (успех, имя устройства/причина)."""
+    """Set up HIP + Cycles/GPU + Rendered. Returns (ok, device name or reason)."""
     prefs = cycles_prefs()
     if prefs is None:
-        return False, "нет аддона cycles"
+        return False, "no cycles add-on"
 
     try:
         prefs.compute_device_type = "HIP"
@@ -227,7 +227,7 @@ def configure():
 
     hip = [d for d in prefs.devices if d.type == "HIP"]
     if not hip:
-        return False, "нет HIP-устройства в списке Cycles"
+        return False, "no HIP device in the Cycles list"
     for dev in prefs.devices:
         dev.use = (dev.type == "HIP")
     try:
@@ -248,12 +248,12 @@ def configure():
     scene.render.filepath = os.path.join(ARGS.out, "soak_0001.png")
 
     if force_rendered() == 0:
-        return False, "не найден 3D-вьюпорт для Rendered"
+        return False, "no 3D viewport found for Rendered"
     return True, hip[0].name
 
 
 def open_csv(path):
-    """Новый CSV на прогон: старый файл перезаписывается."""
+    """Open a fresh CSV for this run, overwriting the old file."""
     f = open(path, "w", newline="", encoding="utf-8-sig")
     writer = csv.writer(f)
     writer.writerow(["time", "elapsed_s", "private_bytes",
@@ -263,12 +263,12 @@ def open_csv(path):
 
 
 def flat(text):
-    """Убрать переводы строк из текста ошибки (одна строка CSV)."""
+    """Flatten line breaks in an error message so it fits one CSV row."""
     return str(text).replace("\r", " ").replace("\n", " ")
 
 
 def do_render():
-    """Один рендер + строка CSV. Ошибки рендера не останавливают соак."""
+    """One render plus a CSV row. Render errors do not stop the soak."""
     scene = bpy.context.scene
     STATE["render_no"] += 1
     num = STATE["render_no"]
@@ -284,14 +284,14 @@ def do_render():
         result = "fail: " + flat(ex)
     else:
         if not os.path.isfile(png):
-            result = "fail: PNG не записан"
+            result = "fail: PNG not written"
         else:
             size = os.path.getsize(png)
             if size < 1024:
-                result = "fail: PNG %d байт" % size
+                result = "fail: PNG %d bytes" % size
     took = time.monotonic() - started
 
-    # Рендер мог переключить область на Render Result — возвращаем Rendered.
+    # The render may have switched the area to Render Result: switch back to Rendered.
     force_rendered()
     try:
         bpy.ops.wm.redraw_timer(type="DRAW_WIN_SWAP", iterations=1)
@@ -311,7 +311,7 @@ def do_render():
         STATE["writer"].writerow(row)
         STATE["csv"].flush()
     except Exception as ex:  # noqa: BLE001
-        fatal("не удалось записать CSV: %s" % ex)
+        fatal("could not write CSV: %s" % ex)
     STATE["rows"].append(row)
 
     if result.startswith("ok"):
@@ -319,17 +319,17 @@ def do_render():
     else:
         STATE["fail"] += 1
 
-    print("CYCLESRX_SOAK: рендер %d: %s, %.1f c, private=%.1f МБ, ws=%.1f МБ"
+    print("CYCLESRX_SOAK: render %d: %s, %.1f s, private=%.1f MB, ws=%.1f MB"
           % (num, result, took, private / 1048576.0, working / 1048576.0))
     sys.stdout.flush()
     return result
 
 
 def memory_drift():
-    """Дрейф PrivateBytes по строкам CSV, без первого рендера (прогрев).
+    """How much PrivateBytes grew across the CSV rows, first render skipped.
 
-    Возвращает (базовая_строка, последняя_строка, номер_базового_рендера,
-    дельта_МБ, МБ/ч) или None, если данных мало.
+    Returns (base_row, last_row, base_render_number, delta_MB, MB/h), or None
+    when there are too few rows.
     """
     rows = STATE["rows"]
     if len(rows) < 2:
@@ -347,20 +347,20 @@ def memory_drift():
 
 
 def finish():
-    """Сводка и штатный выход с кодом 0."""
+    """Print the summary and exit with code 0."""
     total_min = (time.monotonic() - STATE["start"]) / 60.0
-    print("CYCLESRX_SOAK: DONE рендеров=%d ok=%d fail=%d за %.1f мин, CSV: %s"
+    print("CYCLESRX_SOAK: DONE renders=%d ok=%d fail=%d in %.1f min, CSV: %s"
           % (STATE["render_no"], STATE["ok"], STATE["fail"], total_min,
              STATE["csv_path"]))
     drift = memory_drift()
     if drift:
         base, last, base_no, delta_mb, mb_per_hour = drift
-        print("CYCLESRX_SOAK: память PrivateBytes %.1f -> %.1f МБ, "
-              "дрейф %+.2f МБ (%+.2f МБ/ч, учёт с рендера %d)"
+        print("CYCLESRX_SOAK: memory PrivateBytes %.1f -> %.1f MB, "
+              "drift %+.2f MB (%+.2f MB/h, counted from render %d)"
               % (base[2] / 1048576.0, last[2] / 1048576.0, delta_mb,
                  mb_per_hour, base_no))
     else:
-        print("CYCLESRX_SOAK: память: мало данных для оценки дрейфа")
+        print("CYCLESRX_SOAK: memory: not enough data to estimate drift")
     print("CYCLESRX_SOAK: RESULT: DONE renders=%d ok=%d fail=%d"
           % (STATE["render_no"], STATE["ok"], STATE["fail"]))
     sys.stdout.flush()
@@ -374,12 +374,12 @@ def finish():
         bpy.ops.wm.quit_blender()
     except Exception:  # noqa: BLE001
         pass
-    # Гарантия кода 0: даже если штатный выход Blender не сработал.
+    # Guarantee code 0 even if the normal Blender exit did not work.
     os._exit(0)
 
 
 def fatal(message, code=3):
-    """Критическая ошибка: закрыть CSV и выйти с ненулевым кодом."""
+    """Report a fatal error, close the CSV and exit with a non-zero code."""
     print("CYCLESRX_SOAK: FAIL " + message)
     sys.stdout.flush()
     sys.stderr.flush()
@@ -388,7 +388,7 @@ def fatal(message, code=3):
             STATE["csv"].close()
         except Exception:  # noqa: BLE001
             pass
-    # os._exit, а не quit_blender: код возврата должен быть ненулевым.
+    # os._exit rather than quit_blender: the return code must be non-zero.
     os._exit(code)
 
 
@@ -396,27 +396,27 @@ def tick_impl():
     if not STATE["configured"]:
         ok, info = configure()
         if not ok:
-            fatal("конфигурация: " + info)
+            fatal("configuration: " + info)
         STATE["configured"] = True
         STATE["device"] = info
         try:
             STATE["out_dir"] = os.path.abspath(ARGS.out)
             os.makedirs(STATE["out_dir"], exist_ok=True)
         except Exception as ex:  # noqa: BLE001
-            fatal("каталог вывода: %s" % ex)
+            fatal("output directory: %s" % ex)
         STATE["csv_path"] = os.path.join(STATE["out_dir"], "soak_gui.csv")
         try:
             STATE["csv"], STATE["writer"] = open_csv(STATE["csv_path"])
         except Exception as ex:  # noqa: BLE001
             fatal("CSV: %s" % ex)
         force_rendered()
-        print("CYCLESRX_SOAK: старт: device=%s, %dx%d, %d spp, "
-              "интервал %.1f мин, длительность %.1f мин"
+        print("CYCLESRX_SOAK: start: device=%s, %dx%d, %d spp, "
+              "interval %.1f min, duration %.1f min"
               % (info, ARGS.width, ARGS.height, ARGS.samples,
                  ARGS.interval, ARGS.duration))
         print("CYCLESRX_SOAK: CSV: %s" % STATE["csv_path"])
         sys.stdout.flush()
-        # Небольшая пауза, чтобы GUI и HIP успели инициализироваться.
+        # A short pause so the GUI and HIP have time to initialize.
         return 3.0
 
     force_rendered()
@@ -425,12 +425,12 @@ def tick_impl():
         return finish()
 
     do_render()
-    # Следующий рендер — через interval минут после окончания текущего.
+    # The next render happens interval minutes after the current one ends.
     return max(1.0, ARGS.interval * 60.0)
 
 
 def tick():
-    """Обёртка таймера: одна ошибка не должна убивать многочасовой соак."""
+    """Timer wrapper: a single error must not kill an hours-long soak."""
     try:
         interval = tick_impl()
         STATE["errors"] = 0
@@ -438,12 +438,12 @@ def tick():
     except Exception:  # noqa: BLE001
         traceback.print_exc()
         STATE["errors"] += 1
-        print("CYCLESRX_SOAK: ошибка таймера (%d)" % STATE["errors"])
+        print("CYCLESRX_SOAK: timer error (%d)" % STATE["errors"])
         sys.stdout.flush()
         if STATE["errors"] >= 3:
-            fatal("три ошибки таймера подряд")
+            fatal("three timer errors in a row")
         return max(1.0, ARGS.interval * 60.0)
 
 
-# Первый тик — через секунду: Blender должен успеть открыть окно и вьюпорт.
+# First tick one second in: Blender needs time to open the window and viewport.
 bpy.app.timers.register(tick, first_interval=1.0)

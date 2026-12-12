@@ -1,4 +1,4 @@
-"""Выгрузить все изображения из .blend в PNG для осмотра.
+"""Dump all images from a .blend to PNG for inspection.
 
   dump_images.py <in.blend> <outdir>
 """

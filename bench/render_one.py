@@ -1,4 +1,4 @@
-"""Отрендерить один кадр .blend в PNG (для сравнения с кадром из видео).
+"""Render a single frame of a .blend to PNG (to compare with a frame from the video).
 
   render_one.py <in.blend> <out.png> <frame>
 """
@@ -89,7 +89,7 @@ t0 = time.perf_counter()
 bpy.ops.render.render(write_still=False)
 img = bpy.data.images.get("Render Result")
 if img is None:
-    raise RuntimeError("нет Render Result")
+    raise RuntimeError("no Render Result")
 img.save_render(out)
 print("ONE_FRAME dev=GPU frame=%d secs=%.1f samples=%s denoise=%s out=%s"
       % (frame, time.perf_counter() - t0, scene.cycles.samples,

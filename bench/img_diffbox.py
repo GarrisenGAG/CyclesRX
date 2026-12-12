@@ -1,4 +1,4 @@
-"""Где две картинки отличаются: bbox и площадь заметной разницы.
+"""Where two images differ: bbox and the area that differs noticeably.
 
   img_diffbox.py a.png b.png [thr]
 """
@@ -31,5 +31,5 @@ print("DIFFBOX %dx%d pixels>%.2f: %d (%.3f%%) max=%.3f mean=%.5f"
       % (w, h, thr, n, 100.0 * n / (w * h), float(d.max()), float(d.mean())))
 if n:
     ys, xs = np.nonzero(mask)
-    print("DIFFBOX bbox x=%d..%d y(top)=%d..%d  (в координатах сверху)"
+    print("DIFFBOX bbox x=%d..%d y(top)=%d..%d  (top-down coordinates)"
           % (xs.min(), xs.max(), h - 1 - ys.max(), h - 1 - ys.min()))

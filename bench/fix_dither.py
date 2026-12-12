@@ -1,4 +1,4 @@
-"""Выключить дизеринг в компоузере (Intensity=0 у групп 'Dithering').
+"""Disable dithering in the compositor (Intensity=0 on the 'Dithering' groups).
 
   fix_dither.py <in.blend> <out.blend>
 """

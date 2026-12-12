@@ -1,4 +1,4 @@
-"""Шум в однородном тёмном окне внутри силуэта (окно, у которого рамка тоже тёмная).
+"""Noise in a uniform dark window inside the silhouette (a window whose frame is dark too).
 
   body_noise.py a.png [b.png ...]
 """

@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Сбор точек падения драйвера: смещение RIP в amdhip64.dll и адрес записи.
+# Collect driver crash sites: the RIP offset in amdhip64.dll and the write address.
 #
 #   bash tools/cyclesrx/diag_crash_sites.sh [N]
 #
-# Для каждого запуска берёт базу модуля из журнала шима (нужен CYCLESRX_HIP_LOG>=1)
-# и адрес исключения из blender.crash.txt, считает смещение и печатает сводку.
-# Одинаковое смещение = один и тот же код-путь; разные = порча памяти.
+# For each run it takes the module base from the shim log (needs CYCLESRX_HIP_LOG>=1)
+# and the exception address from blender.crash.txt, computes the offset, prints a summary.
+# Same offset = same code path; different offsets = memory corruption.
 set -u
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
@@ -17,7 +17,7 @@ CLOG="$TEMP/blender.crash.txt"
 OUT="$ROOT/build/tmp/crashsite"
 mkdir -p "$OUT"
 
-echo "смещение_RIP | адрес_записи | CPU-поток | модуль"
+echo "RIP_offset | write_address | CPU_thread | module"
 for i in $(seq 1 "$N"); do
   rm -f "$SLOG" "$OUT/run.png"
   CYCLESRX_HIP_LOG=2 CYCLESRX_SELFTEST_SAMPLES=16 \
@@ -27,7 +27,7 @@ for i in $(seq 1 "$N"); do
     cp "$SLOG" "$OUT/shim_ok_$i.log" 2>/dev/null
     n=$(grep -ac "launch " "$SLOG" 2>/dev/null)
     pre=$(grep -ac "launch kernel_gpu_prefix_sum" "$SLOG" 2>/dev/null)
-    echo "  (попытка $i: OK; запусков=$n, из них prefix_sum=$pre)"
+    echo "  (attempt $i: OK; launches=$n, prefix_sum=$pre)"
     continue
   fi
   cp "$SLOG" "$OUT/shim_$i.log" 2>/dev/null
@@ -43,5 +43,5 @@ for i in $(seq 1 "$N"); do
   nlaunch=$(grep -ac "launch " "$SLOG" 2>/dev/null)
   last=$(grep -a "launch " "$SLOG" 2>/dev/null | tail -1 | sed 's/.*launch //; s/ f=.*//')
   lastgrid=$(grep -a "launch " "$SLOG" 2>/dev/null | tail -1 | sed 's/.*grid=//; s/ stream.*//')
-  echo "  попытка $i: RIP+$off | write=0x${wr:-?} | запусков до падения=$nlaunch | последний=$last grid=$lastgrid"
+  echo "  attempt $i: RIP+$off | write=0x${wr:-?} | launches before crash=$nlaunch | last=$last grid=$lastgrid"
 done

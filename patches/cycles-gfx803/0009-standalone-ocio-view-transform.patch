@@ -18,9 +18,9 @@ index f6f5548..8392590 100644
  CCL_NAMESPACE_BEGIN
  
 +#ifdef WITH_OCIO
-+/* Конфиг OCIO из CYCLESRX_OCIO_CONFIG (обычно config.ocio из Blender)
-+ * публикуется как текущий — тогда его видят и detect_known_colorspace(), и
-+ * сам view transform. Без переменной остаётся штатный поиск OCIO ($OCIO). */
++/* Config from CYCLESRX_OCIO_CONFIG (usually config.ocio from Blender) is
++ * published as the current one, so both detect_known_colorspace() and the
++ * view transform see it. Without the variable the usual $OCIO lookup stays. */
 +static void ocio_apply_env_config()
 +{
 +  static std::once_flag once;
@@ -33,12 +33,12 @@ index f6f5548..8392590 100644
 +      OCIO::SetCurrentConfig(OCIO::Config::CreateFromFile(config_path));
 +    }
 +    catch (const OCIO::Exception &) {
-+      /* Нет конфига — останется fallback на gamma. */
++      /* No config, so the gamma fallback stays. */
 +    }
 +  });
 +}
 +
-+/* Текущий конфиг OCIO (после ocio_apply_env_config) или nullptr. */
++/* Current OCIO config (after ocio_apply_env_config) or nullptr. */
 +static OCIO::ConstConfigRcPtr ocio_config()
 +{
 +  try {
@@ -73,8 +73,8 @@ index f6f5548..8392590 100644
 +  return false;
 +}
 +
-+/* Display-view transform scene_linear -> display. Возвращает false, если OCIO
-+ * недоступен: тогда вызывающий откатывается на прежнюю gamma 1/2.2. */
++/* Display-view transform scene_linear -> display. Returns false when OCIO is
++ * not available, and the caller falls back to the old gamma 1/2.2. */
 +static bool ocio_display_view(OIIO::ImageBuf &buffer, string &used)
 +{
 +  OCIO::ConstConfigRcPtr config = ocio_config();
@@ -82,8 +82,8 @@ index f6f5548..8392590 100644
 +    return false;
 +  }
 +
-+  /* У OCIO без $OCIO бывает «disabled»-конфиг без цветовых пространств:
-+   * обращение к scene_linear в нём — null, и разыменование падает. */
++  /* Without $OCIO, OCIO may hand out a "disabled" config with no color spaces:
++   * touching scene_linear in it gives null and the dereference crashes. */
 +  if (config->getNumColorSpaces() <= 0) {
 +    return false;
 +  }
@@ -153,16 +153,16 @@ index f6f5548..8392590 100644
 -    const float g = 1.0f / 2.2f;
 -    OIIO::ImageBufAlgo::pow(image_buffer, image_buffer, {g, g, g, 1.0f});
 +  /* Non-linear file formats (PNG, JPEG, ...): scene_linear -> display view.
-+   * С OCIO это настоящий view transform (sRGB/AgX/Filmic из config.ocio),
-+   * без OCIO — прежняя gamma 1/2.2. Форсировать gamma можно CYCLESRX_OCIO=0. */
++   * With OCIO this is a real view transform (sRGB/AgX/Filmic from config.ocio),
++   * without it the old gamma 1/2.2. CYCLESRX_OCIO=0 forces gamma. */
 +#ifdef WITH_OCIO
 +  ocio_apply_env_config();
 +#endif
 +
-+  /* Байтовые форматы (PNG/JPEG/BMP/TGA) несут display-referred значения,
-+   * float-форматы (EXR/HDR) — линейные. Раньше здесь всегда передавался
-+   * is_float=true, поэтому PNG писался линейным: ни OCIO, ни gamma не
-+   * применялись вовсе. */
++  /* Byte formats (PNG/JPEG/BMP/TGA) carry display-referred values, float
++   * formats (EXR/HDR) stay linear. This used to pass is_float=true always,
++   * so PNG was written linear: neither OCIO nor gamma was applied at all
++   * and the file came out wrong. */
 +  const char *format_name = image_output->format_name();
 +  const bool is_byte_format = format_name != nullptr &&
 +                              (strcmp(format_name, "png") == 0 ||
@@ -185,7 +185,7 @@ index f6f5548..8392590 100644
 +    if (!applied) {
 +      const float g = 1.0f / 2.2f;
 +      OIIO::ImageBufAlgo::pow(image_buffer, image_buffer, {g, g, g, 1.0f});
-+      log_("view transform: gamma 1/2.2 (OCIO недоступен или выключен)");
++      log_("view transform: gamma 1/2.2 (OCIO is unavailable or off)");
 +    }
    }
  

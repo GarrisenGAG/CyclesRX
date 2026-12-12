@@ -1,11 +1,11 @@
 /*
- * probe_hip.c — разведка HIP-рантайма (amdhip64.dll) на этой машине.
+ * probe_hip.c - reconnaissance of the HIP runtime (amdhip64.dll) on this machine.
  *
- * Вопрос, на который отвечаем: видит ли установленный HIP 5.7 рантайм Polaris (gfx803)
- * и с какими атрибутами. Это напрямую определяет, живой ли путь «патчим HIP/ROCm»
- * против пути «пишем OpenCL-бекенд с нуля».
+ * The question we answer: does the installed HIP 5.7 runtime see Polaris (gfx803), and with
+ * which attributes. This directly decides whether the "patch HIP/ROCm" path is alive as
+ * opposed to the "write an OpenCL backend from scratch" path.
  *
- * Грузим DLL динамически, чтобы не зависеть от наличия hip_runtime_api.h.
+ * The DLL is loaded dynamically so that hip_runtime_api.h is not required.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -13,7 +13,7 @@
 #include <windows.h>
 
 typedef int hipError_t;
-typedef struct { size_t pad[64]; } hip_props_blob; /* заведомо больше hipDeviceProp_t */
+typedef struct { size_t pad[64]; } hip_props_blob; /* deliberately larger than hipDeviceProp_t */
 
 static const char *hip_err(hipError_t e)
 {
@@ -52,7 +52,7 @@ int main(void)
     hipError_t (*pMem)(size_t *, int) = (void *)GetProcAddress(h, "hipDeviceTotalMem");
     hipError_t (*pGetProps)(void *, int) = (void *)GetProcAddress(h, "hipGetDeviceProperties");
 
-    if (!pInit || !pCount) { printf("core symbols missing (не HIP-рантайм?)\n"); return 1; }
+    if (!pInit || !pCount) { printf("core symbols missing (not a HIP runtime?)\n"); return 1; }
 
     int ver = -1, dver = -1;
     if (pInit) printf("hipInit -> %s\n", hip_err(pInit(0)));
@@ -71,9 +71,9 @@ int main(void)
         size_t mem = 0;
         if (pMem) { pMem(&mem, i); printf("  total mem         : %.2f GiB\n", (double)mem / 1073741824.0); }
 
-        /* Часть энумов совпадает с CUDA: 10=warpSize, 16=multiProcessorCount,
-           61=clockRate(kHz), 75/76=ccMajor/ccMinor у CUDA; в HIP значения иные,
-           поэтому печатаем сырые числа и трактуем осторожно. */
+        /* Some enums match CUDA: 10=warpSize, 16=multiProcessorCount,
+           61=clockRate(kHz), 75/76=ccMajor/ccMinor in CUDA; in HIP the values
+           differ, so the raw numbers are printed and interpreted with care. */
         int attrs[] = {10, 16, 61, 75, 76};
         const char *anames[] = {"attr10(warpSize?)", "attr16(mpCount?)", "attr61(clockRate?)", "attr75(ccMajor?)", "attr76(ccMinor?)"};
         if (pAttr) {

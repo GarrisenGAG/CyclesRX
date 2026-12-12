@@ -1,4 +1,4 @@
-"""Проба формы с настоящей настройкой HIP (иначе Blender молча рендерит на CPU).
+"""Shape probe with a real HIP setup (otherwise Blender silently renders on CPU).
 
   probe_shape.py <plane|sphere|cube> <GPU|CPU> <out.png>
 """

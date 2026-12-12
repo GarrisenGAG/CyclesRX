@@ -1,34 +1,34 @@
 ﻿#Requires -Version 5.1
 <#
 .SYNOPSIS
-    CyclesRX: сбор диагностики подвисаний и сбросов GPU (TDR) в один ZIP.
+    CyclesRX: collect GPU hang and reset (TDR) diagnostics into a single ZIP.
 
 .DESCRIPTION
-    Собирает в каталог и упаковывает в ZIP:
-      * события журнала System за последние 48 часов (Display, amdkmdap,
+    Copies the following into a directory and packs it into a ZIP:
+      * System log events for the last 48 hours (Display, amdkmdap,
         WHEA-Logger, Kernel-Power, BugCheck; ID 4101, 141, 117, 1001);
-      * сведения о видеокартах (Win32_VideoController) и отчёт dxdiag;
-      * ветку реестра GraphicsDrivers (TdrLevel, TdrDelay, TdrDdiDelay,
+      * video controller details (Win32_VideoController) and the dxdiag report;
+      * the GraphicsDrivers registry key (TdrLevel, TdrDelay, TdrDdiDelay,
         TdrLimitCount, TdrLimitTime);
-      * список C:\Windows\LiveKernelReports\* и сведения о C:\Windows\MEMORY.DMP;
-      * логи шима CyclesRX из %TEMP% (cyclesrx-hip.log, cyclesrx-hook.status
-        и остатки логов рендера), если они есть;
-      * файл .blend, если он задан через -Blend и меньше 50 МБ (иначе в info.txt
-        записывается только путь и размер);
-      * info.txt со сводкой: дата, ОС, видеокарта, драйвер, версия Blender, TDR.
+      * the list of C:\Windows\LiveKernelReports\* and details of C:\Windows\MEMORY.DMP;
+      * CyclesRX shim logs from %TEMP% (cyclesrx-hip.log, cyclesrx-hook.status
+        and leftover render logs), if present;
+      * the .blend file if it is passed with -Blend and is under 50 MB (otherwise info.txt
+        gets only its path and size);
+      * info.txt with a summary: date, OS, video card, driver, Blender version, TDR.
 
-    Скрипт ничего не устанавливает и не меняет в системе: только чтение
-    журналов, реестра и файлов. Отсутствие любого источника не прерывает сбор —
-    ошибка попадает в info.txt. Для полного доступа к журналу System и дампам
-    нужны права администратора (скрипт сам их не запрашивает).
+    The script installs nothing and changes nothing in the system: it only reads
+    logs, the registry and files. A missing source never stops collection:
+    the error goes into info.txt. The System log and the dump files need
+    administrator rights for full access (the script does not ask for them).
 
 .PARAMETER OutDir
-    Каталог для сбора. По умолчанию: %TEMP%\cyclesrx-diag-<метка времени>.
-    Итоговый архив: <OutDir>.zip.
+    Collection directory. Default: %TEMP%\cyclesrx-diag-<timestamp>.
+    Final archive: <OutDir>.zip.
 
 .PARAMETER Blend
-    Путь к файлу сцены .blend (необязательно). Если файл существует и меньше
-    50 МБ, он прикладывается к архиву в подкаталог scene\.
+    Path to a .blend scene file (optional). If the file exists and is under 50 MB,
+    the script adds it to the archive under scene\.
 
 .EXAMPLE
     powershell -NoProfile -ExecutionPolicy Bypass -File collect_gpu_hang.ps1
@@ -46,11 +46,11 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
-# Консоль в UTF-8: иначе русский текст при cp866 нечитаем.
+# Console in UTF-8: otherwise non-ASCII text is unreadable under cp866.
 try { chcp 65001 | Out-Null } catch { }
 try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false) } catch { }
 
-# ---------------------------------------------------------------- помощники
+# ------------------------------------------------------------------ helpers
 
 function Add-Note {
     param([string]$Text)
@@ -58,19 +58,19 @@ function Add-Note {
     Write-Host ('[diag] ' + $Text)
 }
 
-# Пишем текст в UTF-8 с BOM: так его читают «Блокнот», Excel и PowerShell 5.1.
+# Write text as UTF-8 with BOM: that is how Notepad, Excel and PowerShell 5.1 read it.
 function Write-Utf8Text {
     param([string]$Path, [string[]]$Lines)
     $enc = New-Object System.Text.UTF8Encoding($true)
     [System.IO.File]::WriteAllLines($Path, $Lines, $enc)
 }
 
-# Копирование с повтором: лог шима может быть открыт пишущим процессом.
+# Copy with retries: the shim log may be held open by a writing process.
 function Copy-IfExists {
     param([string]$Path, [string]$DestDir)
     $leaf = Split-Path -Leaf $Path
     if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) {
-        $script:copyStatus[$leaf] = 'отсутствует'
+        $script:copyStatus[$leaf] = 'missing'
         return
     }
     $lastErr = $null
@@ -78,7 +78,7 @@ function Copy-IfExists {
         try {
             Copy-Item -LiteralPath $Path -Destination (Join-Path $DestDir $leaf) -Force -ErrorAction Stop
             $fi = Get-Item -LiteralPath $Path -ErrorAction Stop
-            $script:copyStatus[$leaf] = ('скопирован ({0:N0} байт, изменён {1})' -f `
+            $script:copyStatus[$leaf] = ('copied ({0:N0} bytes, modified {1})' -f `
                 $fi.Length, $fi.LastWriteTime.ToString('yyyy-MM-dd HH:mm'))
             return
         } catch {
@@ -86,11 +86,11 @@ function Copy-IfExists {
             Start-Sleep -Milliseconds 300
         }
     }
-    $script:copyStatus[$leaf] = 'ошибка копирования: ' + $lastErr.Exception.Message
-    Add-Note ('копирование {0}: {1}' -f $leaf, $lastErr.Exception.Message)
+    $script:copyStatus[$leaf] = 'copy error: ' + $lastErr.Exception.Message
+    Add-Note ('copying {0}: {1}' -f $leaf, $lastErr.Exception.Message)
 }
 
-# Ищем blender.exe там, где его обычно ставит установщик, Steam или сам Blender.
+# Look for blender.exe where the installer, Steam or Blender itself usually puts it.
 function Find-BlenderExe {
     $found = New-Object System.Collections.ArrayList
     $patterns = @(
@@ -108,7 +108,7 @@ function Find-BlenderExe {
             }
         } catch { }
     }
-    # Установки, прописанные самим Blender в реестре.
+    # Installations registered by Blender itself in the registry.
     foreach ($root in @('HKLM:\SOFTWARE\BlenderFoundation\Blender', 'HKCU:\SOFTWARE\BlenderFoundation\Blender')) {
         try {
             foreach ($verKey in @(Get-ChildItem -Path $root -ErrorAction Stop)) {
@@ -121,12 +121,12 @@ function Find-BlenderExe {
             }
         } catch { }
     }
-    # Blender, доступный через PATH.
+    # Blender available through PATH.
     try {
         $cmd = Get-Command blender.exe -ErrorAction SilentlyContinue
         if ($cmd) { [void]$found.Add($cmd.Source) }
     } catch { }
-    # Схлопываем одинаковые пути в разном регистре (Steam отдаёт lower-case).
+    # Collapse equal paths that differ in case (Steam returns lower case).
     $seen = @{}
     foreach ($p in $found) {
         $key = $p.ToLowerInvariant()
@@ -136,7 +136,7 @@ function Find-BlenderExe {
     return $null
 }
 
-# ------------------------------------------------------- каталог и параметры
+# ---------------------------------------------------- directory and parameters
 
 $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
 $tempRoot = $env:TEMP
@@ -147,7 +147,7 @@ if (-not $OutDir) {
 try {
     $OutDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutDir)
 } catch {
-    Write-Host ('[diag] некорректный путь OutDir: ' + $_.Exception.Message)
+    Write-Host ('[diag] invalid OutDir path: ' + $_.Exception.Message)
     exit 2
 }
 $OutDir = $OutDir.TrimEnd([char[]]@('\', '/'))
@@ -158,22 +158,22 @@ try {
         New-Item -ItemType Directory -Path $OutDir -Force -ErrorAction Stop | Out-Null
     }
 } catch {
-    Write-Host ('[diag] не удалось создать каталог {0}: {1}' -f $OutDir, $_.Exception.Message)
+    Write-Host ('[diag] failed to create the directory {0}: {1}' -f $OutDir, $_.Exception.Message)
     exit 2
 }
-Write-Host ('[diag] каталог сбора: ' + $OutDir)
+Write-Host ('[diag] collection directory: ' + $OutDir)
 
 $script:Notes = New-Object System.Collections.Generic.List[string]
 $script:copyStatus = [ordered]@{}
 $since = (Get-Date).AddHours(-48)
 
-# ---------------------------------------------------- ОС, GPU, Blender, права
+# ---------------------------------------------- OS, GPU, Blender, privileges
 
 $os = $null
-$osText = 'не удалось получить'
+$osText = 'query failed'
 try {
     $os = Get-CimInstance -ClassName Win32_OperatingSystem -ErrorAction Stop
-    $osText = ('{0} {1} (сборка {2}, {3})' -f $os.Caption, $os.Version, $os.BuildNumber, $os.OSArchitecture)
+    $osText = ('{0} {1} (build {2}, {3})' -f $os.Caption, $os.Version, $os.BuildNumber, $os.OSArchitecture)
 } catch {
     Add-Note ('Win32_OperatingSystem: ' + $_.Exception.Message)
 }
@@ -225,7 +225,7 @@ if ($gpus.Count -gt 0) {
 }
 
 $blenderExe = $null
-$blenderVer = 'не найден'
+$blenderVer = 'not found'
 try {
     $blenderExe = Find-BlenderExe
     if ($blenderExe) {
@@ -236,10 +236,10 @@ try {
             $dir = Split-Path -Parent $blenderExe
             if ((Split-Path -Leaf $dir) -match '(\d+\.\d+(?:\.\d+)?)') { $blenderVer = $Matches[1] }
         }
-        if (-not $blenderVer) { $blenderVer = 'версия неизвестна' }
+        if (-not $blenderVer) { $blenderVer = 'version unknown' }
     }
 } catch {
-    Add-Note ('поиск Blender: ' + $_.Exception.Message)
+    Add-Note ('Blender search: ' + $_.Exception.Message)
 }
 
 # ------------------------------------------------------------------ dxdiag
@@ -247,18 +247,18 @@ try {
 $dxPath = Join-Path $OutDir 'dxdiag.txt'
 try {
     $dxExe = Join-Path $env:WINDIR 'System32\dxdiag.exe'
-    if (-not (Test-Path -LiteralPath $dxExe -PathType Leaf)) { throw ('не найден ' + $dxExe) }
+    if (-not (Test-Path -LiteralPath $dxExe -PathType Leaf)) { throw ('not found: ' + $dxExe) }
     if (Test-Path -LiteralPath $dxPath) { Remove-Item -LiteralPath $dxPath -Force -ErrorAction SilentlyContinue }
     $dxArgs = '/t "' + $dxPath + '"'
     $dxProc = Start-Process -FilePath $dxExe -ArgumentList $dxArgs -PassThru -WindowStyle Hidden
-    # dxdiag иногда зависает (например, если уже запущен другой экземпляр).
+    # dxdiag sometimes hangs (for example, if another instance is already running).
     if (-not $dxProc.WaitForExit(90000)) {
         try { $dxProc.Kill() } catch { }
-        Add-Note 'dxdiag: превышен таймаут 90 с, процесс остановлен'
+        Add-Note 'dxdiag: timed out after 90 s, process killed'
     } else {
         Start-Sleep -Milliseconds 500
         if (-not (Test-Path -LiteralPath $dxPath)) {
-            Add-Note 'dxdiag: файл отчёта не создан'
+            Add-Note 'dxdiag: report file was not created'
         }
     }
 } catch {
@@ -280,35 +280,35 @@ try {
     }
 } catch {
     $tdrError = $_.Exception.Message
-    Add-Note ('реестр TDR: ' + $tdrError)
+    Add-Note ('TDR registry: ' + $tdrError)
 }
 try {
     $tdrLines = New-Object System.Collections.Generic.List[string]
-    $tdrLines.Add('Ключ реестра: ' + $tdrKey)
+    $tdrLines.Add('Registry key: ' + $tdrKey)
     $tdrLines.Add('')
     foreach ($n in $tdrNames) {
         if ($null -ne $tdrValues[$n]) {
             $tdrLines.Add(('{0,-14} = {1}' -f $n, $tdrValues[$n]))
         } else {
-            $tdrLines.Add(('{0,-14} = (не задано — действует умолчание Windows/драйвера)' -f $n))
+            $tdrLines.Add(('{0,-14} = (not set, the Windows/driver default applies)' -f $n))
         }
     }
     $tdrLines.Add('')
-    $tdrLines.Add('Значения выше прочитаны только на чтение; скрипт их не меняет.')
-    if ($tdrError) { $tdrLines.Add('ОШИБКА чтения ключа: ' + $tdrError) }
+    $tdrLines.Add('The script only read these values; it does not change them.')
+    if ($tdrError) { $tdrLines.Add('ERROR reading the key: ' + $tdrError) }
     Write-Utf8Text (Join-Path $OutDir 'tdr.txt') $tdrLines.ToArray()
 } catch {
-    Add-Note ('запись tdr.txt: ' + $_.Exception.Message)
+    Add-Note ('writing tdr.txt: ' + $_.Exception.Message)
 }
 
-# ---------------------------------------------------- дампы LiveKernelReports
+# ------------------------------------------------ LiveKernelReports dumps
 
 $lkCount = 0
-$memText = 'нет'
+$memText = 'none'
 try {
     $dumpLines = New-Object System.Collections.Generic.List[string]
     $lkRoot = Join-Path $env:WINDIR 'LiveKernelReports'
-    $dumpLines.Add('Список C:\Windows\LiveKernelReports\* (рекурсивно):')
+    $dumpLines.Add('List of C:\Windows\LiveKernelReports\* (recursive):')
     $dumpLines.Add('')
     if (Test-Path -LiteralPath $lkRoot) {
         try {
@@ -317,18 +317,18 @@ try {
             $lkCount = $lkFiles.Count
             $lkBytes = 0
             foreach ($f in $lkFiles) { $lkBytes += $f.Length }
-            $dumpLines.Add(('Файлов: {0}, суммарно {1:N1} МиБ' -f $lkCount, ($lkBytes / 1MB)))
+            $dumpLines.Add(('Files: {0}, {1:N1} MiB total' -f $lkCount, ($lkBytes / 1MB)))
             $dumpLines.Add('')
             foreach ($f in $lkFiles) {
-                $dumpLines.Add(('{0}  {1,10:N1} МиБ  {2}' -f `
+                $dumpLines.Add(('{0}  {1,10:N1} MiB  {2}' -f `
                     $f.LastWriteTime.ToString('yyyy-MM-dd HH:mm:ss'), ($f.Length / 1MB), $f.FullName))
             }
         } catch {
-            $dumpLines.Add('не удалось прочитать каталог: ' + $_.Exception.Message)
+            $dumpLines.Add('failed to read the directory: ' + $_.Exception.Message)
             Add-Note ('LiveKernelReports: ' + $_.Exception.Message)
         }
     } else {
-        $dumpLines.Add('каталог отсутствует: ' + $lkRoot)
+        $dumpLines.Add('directory is missing: ' + $lkRoot)
     }
     $dumpLines.Add('')
     $dumpLines.Add('MEMORY.DMP:')
@@ -336,24 +336,24 @@ try {
     try {
         if (Test-Path -LiteralPath $memPath) {
             $memItem = Get-Item -LiteralPath $memPath -Force -ErrorAction Stop
-            $memText = ('{0:N1} МиБ, изменён {1}' -f ($memItem.Length / 1MB), $memItem.LastWriteTime.ToString('yyyy-MM-dd HH:mm'))
-            $dumpLines.Add(('  {0}  {1:N1} МиБ  {2}' -f $memItem.LastWriteTime.ToString('yyyy-MM-dd HH:mm:ss'), ($memItem.Length / 1MB), $memItem.FullName))
+            $memText = ('{0:N1} MiB, modified {1}' -f ($memItem.Length / 1MB), $memItem.LastWriteTime.ToString('yyyy-MM-dd HH:mm'))
+            $dumpLines.Add(('  {0}  {1:N1} MiB  {2}' -f $memItem.LastWriteTime.ToString('yyyy-MM-dd HH:mm:ss'), ($memItem.Length / 1MB), $memItem.FullName))
         } else {
-            $dumpLines.Add('  отсутствует: ' + $memPath)
+            $dumpLines.Add('  missing: ' + $memPath)
         }
     } catch {
-        $memText = 'ошибка: ' + $_.Exception.Message
-        $dumpLines.Add('  ошибка чтения: ' + $_.Exception.Message)
+        $memText = 'error: ' + $_.Exception.Message
+        $dumpLines.Add('  read error: ' + $_.Exception.Message)
         Add-Note ('MEMORY.DMP: ' + $_.Exception.Message)
     }
     $dumpLines.Add('')
-    $dumpLines.Add('Сами дампы в архив не копируются: они могут занимать гигабайты.')
+    $dumpLines.Add('The dumps are not included in the archive: they can take up gigabytes.')
     Write-Utf8Text (Join-Path $OutDir 'dumps.txt') $dumpLines.ToArray()
 } catch {
-    Add-Note ('список дампов: ' + $_.Exception.Message)
+    Add-Note ('dump list: ' + $_.Exception.Message)
 }
 
-# ----------------------------------------------------- события System за 48 ч
+# ------------------------------------------------ System events for 48 hours
 
 $events = @()
 $eventsError = $null
@@ -361,7 +361,7 @@ try {
     try {
         $allEvents = @(Get-WinEvent -FilterHashtable @{ LogName = 'System'; StartTime = $since } -ErrorAction Stop)
     } catch {
-        # Пустой журнал — это не ошибка: Get-WinEvent бросает NoMatchingEventsFound.
+        # An empty log is not an error: Get-WinEvent throws NoMatchingEventsFound.
         if ($_.FullyQualifiedErrorId -match 'NoMatchingEventsFound' -or
             $_.Exception.Message -match 'No events were found') {
             $allEvents = @()
@@ -425,14 +425,14 @@ try {
     }
 } catch {
     $eventsError = $_.Exception.Message
-    Add-Note ('журнал System: ' + $eventsError)
+    Add-Note ('System log: ' + $eventsError)
     try {
         Write-Utf8Text (Join-Path $OutDir 'system_events.csv') `
             @('TimeCreated,Id,ProviderName,Level,RecordId,Data,Message')
     } catch { }
 }
 
-# ------------------------------------------------------- логи шима CyclesRX
+# ---------------------------------------------------- CyclesRX shim logs
 
 $tempDir = $tempRoot
 $logCandidates = @(
@@ -443,7 +443,7 @@ $logCandidates = @(
     (Join-Path $tempDir 'blender.crash.txt')
 )
 foreach ($p in $logCandidates) {
-    try { Copy-IfExists -Path $p -DestDir $OutDir } catch { Add-Note ('копирование ' + $p + ': ' + $_.Exception.Message) }
+    try { Copy-IfExists -Path $p -DestDir $OutDir } catch { Add-Note ('copying ' + $p + ': ' + $_.Exception.Message) }
 }
 
 $hookStatusText = ''
@@ -454,15 +454,15 @@ try {
     }
 } catch { }
 
-# ------------------------------------------------------------- файл сцены
+# --------------------------------------------------------------- scene file
 
-$blendInfo = 'не задан (параметр -Blend не передан)'
+$blendInfo = 'not set (-Blend was not passed)'
 if ($Blend) {
     try {
         $blendPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Blend)
         if (-not (Test-Path -LiteralPath $blendPath -PathType Leaf)) {
-            $blendInfo = 'не найден: ' + $blendPath
-            Add-Note ('файл сцены не найден: ' + $blendPath)
+            $blendInfo = 'not found: ' + $blendPath
+            Add-Note ('scene file not found: ' + $blendPath)
         } else {
             $bfi = Get-Item -LiteralPath $blendPath -Force -ErrorAction Stop
             $sizeMb = $bfi.Length / 1MB
@@ -472,14 +472,14 @@ if ($Blend) {
                     New-Item -ItemType Directory -Path $sceneDir -Force -ErrorAction Stop | Out-Null
                 }
                 Copy-Item -LiteralPath $blendPath -Destination (Join-Path $sceneDir $bfi.Name) -Force -ErrorAction Stop
-                $blendInfo = ('приложен: scene\{0} ({1:N1} МиБ); исходный путь: {2}' -f $bfi.Name, $sizeMb, $blendPath)
+                $blendInfo = ('attached: scene\{0} ({1:N1} MiB); source path: {2}' -f $bfi.Name, $sizeMb, $blendPath)
             } else {
-                $blendInfo = ('не приложен: {0:N1} МиБ >= 50 МБ; путь: {1}' -f $sizeMb, $blendPath)
+                $blendInfo = ('not attached: {0:N1} MiB >= 50 MB; path: {1}' -f $sizeMb, $blendPath)
             }
         }
     } catch {
-        $blendInfo = 'ошибка обработки: ' + $_.Exception.Message
-        Add-Note ('файл сцены: ' + $_.Exception.Message)
+        $blendInfo = 'processing error: ' + $_.Exception.Message
+        Add-Note ('scene file: ' + $_.Exception.Message)
     }
 }
 
@@ -488,18 +488,18 @@ if ($Blend) {
 try {
     $now = Get-Date
     $lines = New-Object System.Collections.Generic.List[string]
-    $lines.Add('CyclesRX — диагностика подвисаний GPU (TDR)')
+    $lines.Add('CyclesRX - GPU hang diagnostics (TDR)')
     $lines.Add(('=' * 64))
-    $lines.Add(('Собрано          : ' + $now.ToString('yyyy-MM-dd HH:mm:ss zzz')))
-    $lines.Add(('Компьютер        : {0} (пользователь {1})' -f $env:COMPUTERNAME, $env:USERNAME))
+    $lines.Add(('Collected        : ' + $now.ToString('yyyy-MM-dd HH:mm:ss zzz')))
+    $lines.Add(('Computer         : {0} (user {1})' -f $env:COMPUTERNAME, $env:USERNAME))
     $lines.Add(('PowerShell       : ' + $PSVersionTable.PSVersion.ToString()))
-    $lines.Add(('Права            : ' + $(if ($isAdmin) { 'администратор' } else { 'обычный пользователь (часть источников может быть недоступна)' })))
-    $lines.Add(('ОС               : ' + $osText))
+    $lines.Add(('Rights           : ' + $(if ($isAdmin) { 'administrator' } else { 'regular user (some sources may be unavailable)' })))
+    $lines.Add(('OS               : ' + $osText))
     $lines.Add('')
-    $lines.Add('Видеокарта:')
+    $lines.Add('Video card:')
     if ($primary) {
-        $lines.Add(('  Имя            : ' + $primary.Name))
-        $lines.Add(('  Драйвер        : ' + [string]$primary.DriverVersion))
+        $lines.Add(('  Name           : ' + $primary.Name))
+        $lines.Add(('  Driver         : ' + [string]$primary.DriverVersion))
         $driverDate = ''
         try {
             if ($primary.DriverDate) {
@@ -507,62 +507,62 @@ try {
                 else { $driverDate = ([datetime]$primary.DriverDate).ToString('yyyy-MM-dd') }
             }
         } catch { $driverDate = [string]$primary.DriverDate }
-        $lines.Add(('  Дата драйвера  : ' + $driverDate))
+        $lines.Add(('  Driver date    : ' + $driverDate))
         $ram = $primary.AdapterRAM
         if ($ram) {
-            $lines.Add(('  AdapterRAM     : {0:N0} байт ({1:N2} ГиБ; поле WMI может упираться в 4 ГиБ)' -f `
+            $lines.Add(('  AdapterRAM     : {0:N0} bytes ({1:N2} GiB; the WMI field may cap at 4 GiB)' -f `
                 [double]$ram, ([double]$ram / 1GB)))
         } else {
-            $lines.Add('  AdapterRAM     : не сообщается')
+            $lines.Add('  AdapterRAM     : not reported')
         }
-        if ($gpus.Count -gt 1) { $lines.Add(('  Адаптеров всего: ' + $gpus.Count + ' (все — в video_controllers.csv)')) }
+        if ($gpus.Count -gt 1) { $lines.Add(('  Adapters total : ' + $gpus.Count + ' (all listed in video_controllers.csv)')) }
     } else {
-        $lines.Add('  не удалось получить список адаптеров')
+        $lines.Add('  failed to query the adapter list')
     }
     $lines.Add('')
     if ($blenderExe) {
-        $lines.Add(('Blender          : {0} — {1}' -f $blenderVer, $blenderExe))
+        $lines.Add(('Blender          : {0} - {1}' -f $blenderVer, $blenderExe))
     } else {
-        $lines.Add('Blender          : не найден (искали Program Files, LocalAppData, Steam, реестр, PATH)')
+        $lines.Add('Blender          : not found (searched Program Files, LocalAppData, Steam, registry, PATH)')
     }
-    $lines.Add(('Файл сцены       : ' + $blendInfo))
+    $lines.Add(('Scene file       : ' + $blendInfo))
     $lines.Add('')
-    $lines.Add('TDR (реестр):')
+    $lines.Add('TDR (registry):')
     foreach ($n in $tdrNames) {
-        $valText = '(не задано)'
+        $valText = '(not set)'
         if ($null -ne $tdrValues[$n]) { $valText = $tdrValues[$n] }
         $lines.Add(('  {0,-14} = {1}' -f $n, $valText))
     }
-    if ($tdrError) { $lines.Add('  ошибка чтения ключа: ' + $tdrError) }
+    if ($tdrError) { $lines.Add('  error reading the key: ' + $tdrError) }
     $lines.Add('')
     if ($eventsError) {
-        $lines.Add('События System   : ошибка чтения журнала — ' + $eventsError)
+        $lines.Add('System events    : cannot read the log: ' + $eventsError)
     } else {
         $ev4101 = @($events | Where-Object { [int]$_.Id -eq 4101 }).Count
         $ev141 = @($events | Where-Object { [int]$_.Id -eq 141 }).Count
         $ev117 = @($events | Where-Object { [int]$_.Id -eq 117 }).Count
         $ev1001 = @($events | Where-Object { [int]$_.Id -eq 1001 }).Count
         $evOther = $events.Count - ($ev4101 + $ev141 + $ev117 + $ev1001)
-        $lines.Add(('События System   : {0} за 48 ч (по ID: 4101={1}, 141={2}, 117={3}, 1001={4}; прочие события выбранных провайдеров: {5})' -f `
+        $lines.Add(('System events    : {0} in 48 h (by ID: 4101={1}, 141={2}, 117={3}, 1001={4}; other events of the selected providers: {5})' -f `
             $events.Count, $ev4101, $ev141, $ev117, $ev1001, $evOther))
     }
-    $lines.Add(('LiveKernelReports: файлов ' + $lkCount))
+    $lines.Add(('LiveKernelReports: files found: ' + $lkCount))
     $lines.Add(('MEMORY.DMP       : ' + $memText))
     $lines.Add('')
-    $lines.Add('Логи CyclesRX в %TEMP%:')
+    $lines.Add('CyclesRX logs in %TEMP%:')
     foreach ($k in $script:copyStatus.Keys) {
         $lines.Add(('  {0}: {1}' -f $k, $script:copyStatus[$k]))
     }
     if ($hookStatusText) { $lines.Add(('  hook.status: ' + $hookStatusText)) }
     $lines.Add('')
     if ($script:Notes.Count -gt 0) {
-        $lines.Add('Проблемы и предупреждения при сборе:')
+        $lines.Add('Problems and warnings during collection:')
         foreach ($n in $script:Notes) { $lines.Add('  - ' + $n) }
     } else {
-        $lines.Add('Все источники прочитаны без ошибок.')
+        $lines.Add('All sources were read without errors.')
     }
     $lines.Add('')
-    $lines.Add('Содержимое каталога сбора:')
+    $lines.Add('Contents of the collection directory:')
     try {
         $collected = @(Get-ChildItem -LiteralPath $OutDir -Recurse -File -Force -ErrorAction Stop | Sort-Object FullName)
         foreach ($f in $collected) {
@@ -570,14 +570,14 @@ try {
             if ($rel.StartsWith($OutDir, [System.StringComparison]::OrdinalIgnoreCase)) {
                 $rel = $rel.Substring($OutDir.Length).TrimStart([char[]]@('\', '/'))
             }
-            $lines.Add(('  {0}  ({1:N0} байт)' -f $rel, $f.Length))
+            $lines.Add(('  {0}  ({1:N0} bytes)' -f $rel, $f.Length))
         }
     } catch { }
     Write-Utf8Text (Join-Path $OutDir 'info.txt') $lines.ToArray()
 } catch {
     Add-Note ('info.txt: ' + $_.Exception.Message)
     try {
-        Write-Utf8Text (Join-Path $OutDir 'info.txt') @('Не удалось построить сводку: ' + $_.Exception.Message)
+        Write-Utf8Text (Join-Path $OutDir 'info.txt') @('Failed to build the summary: ' + $_.Exception.Message)
     } catch { }
 }
 
@@ -589,19 +589,19 @@ try {
         -CompressionLevel Optimal -Force -ErrorAction Stop
     $zipOk = Test-Path -LiteralPath $zipPath -PathType Leaf
 } catch {
-    Add-Note ('упаковка ZIP: ' + $_.Exception.Message)
+    Add-Note ('ZIP packing: ' + $_.Exception.Message)
     try {
         Add-Content -LiteralPath (Join-Path $OutDir 'info.txt') -Encoding UTF8 `
-            -Value ('ОШИБКА упаковки ZIP: ' + $_.Exception.Message)
+            -Value ('ERROR packing ZIP: ' + $_.Exception.Message)
     } catch { }
 }
 
 Write-Host ''
 if ($zipOk) {
-    Write-Host ('[diag] готово. Архив: ' + $zipPath)
-    Write-Host ('[diag] каталог сбора: ' + $OutDir)
+    Write-Host ('[diag] done. Archive: ' + $zipPath)
+    Write-Host ('[diag] collection directory: ' + $OutDir)
     exit 0
 } else {
-    Write-Host ('[diag] ZIP не создан. Данные остались в каталоге: ' + $OutDir)
+    Write-Host ('[diag] no ZIP written. The data stays in the directory: ' + $OutDir)
     exit 1
 }

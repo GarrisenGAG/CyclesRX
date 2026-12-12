@@ -1,4 +1,4 @@
-"""Скрыть неиспользуемые неокрашенные части (остатки китбаша) и сохранить копию.
+"""Hide unused untextured parts (kitbash leftovers) and save a copy.
 
   hide_junk.py <in.blend> <out.blend>
 """

@@ -1,4 +1,4 @@
-"""Найти грани, чья UV-область попадает на светлые участки текстуры.
+"""Find faces whose UV area lands on bright parts of the texture.
 
   face_uv_report.py <in.blend>
 """
@@ -12,7 +12,7 @@ bpy.ops.wm.open_mainfile(filepath=inp)
 
 img = None
 for im in bpy.data.images:
-    if im.size[0] >= 1000 and im.name.lower().startswith("без"):
+    if im.size[0] >= 1000 and im.name.lower().startswith("\u0431\u0435\u0437"):  # Cyrillic prefix meaning "without"
         img = im
         break
 if img is None:
@@ -45,6 +45,6 @@ for ob in bpy.data.objects:
         c = me.vertices[p.vertices[0]].co
         rows.append((L, p.index, u, v, len(p.vertices), tuple(round(x, 3) for x in c)))
     rows.sort(reverse=True)
-    print("  уф-яркость по граням (топ-8):")
+    print("  uv luminance per face (top 8):")
     for L, idx, u, v, nv, co in rows[:8]:
         print("   L=%.3f poly=%3d uv=(%.3f,%.3f) nv=%d v0=%s" % (L, idx, u, v, nv, co))

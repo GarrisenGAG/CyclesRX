@@ -1,4 +1,4 @@
-"""Извлечь кадр из видео через VSE (без ffmpeg CLI).
+"""Extract a video frame via the VSE (without the ffmpeg CLI).
 
   video_frame.py <in.mkv> <out.png> <frame>
 """

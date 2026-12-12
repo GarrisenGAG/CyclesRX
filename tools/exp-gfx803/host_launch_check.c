@@ -1,13 +1,13 @@
 /*
- * host_launch_check.c — изолированный запуск произвольного ядра из HSACO.
+  * host_launch_check.c: isolated launch of an arbitrary kernel from an HSACO.
  *
  * usage: host_launch_check.exe <kernel.hsaco> <kernel_name> [work_size] [blocks] [threads]
  *
- * Грузит код-объект через драйверный amdhip64.dll и запускает указанное ядро
- * с тремя аргументами, как это делает Cycles для shade_background:
+  * Loads the code object through the driver amdhip64.dll and runs the given kernel
+  * with three arguments, the way Cycles does for shade_background:
  *   (const int *path_index_array, float *render_buffer, int work_size)
- * Все device-буферы выделяются и зануляются, так что тест проверяет именно
- * механику запуска (ресурсы, геометрию, scratch), а не данные сцены.
+  * Every device buffer is allocated and zeroed, so the test checks the launch
+  * mechanics (resources, geometry, scratch) and not scene data.
  */
 #include <stdio.h>
 #include <stdlib.h>

@@ -1,10 +1,10 @@
-/* Запись hipDeviceProp_t в раскладке HIP 6.x (то, что компилирует Blender 5.x).
- * Компилируется ТОЛЬКО с hipew6.h. */
+/* Writes hipDeviceProp_t in the HIP 6.x layout (what Blender 5.x compiles against).
+ * Compiles ONLY with hipew6.h. */
 #include <stddef.h>
 #include <string.h>
 
-/* hipew.h без WITH_HIP_SDK_5 подтягивает hipew6.h — раскладка HIP 6.x,
- * с которой собран Cycles в Blender 5.x. */
+/* Without WITH_HIP_SDK_5, hipew.h pulls in hipew6.h, the HIP 6.x layout that
+ * Cycles in Blender 5.x was built against. */
 #include "hipew.h"
 #include "rx_props.h"
 

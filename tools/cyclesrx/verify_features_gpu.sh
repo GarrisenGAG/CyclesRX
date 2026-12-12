@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Проверка набора функций Cycles на GPU с повторами (падения возможны только если
-# хук release() не установился — см. %TEMP%\cyclesrx-hook.status).
+# GPU check of the Cycles feature set with retries (crashes are possible only if the
+# release() hook was not installed, see %TEMP%\cyclesrx-hook.status).
 #
-#   bash tools/cyclesrx/verify_features_gpu.sh [попыток]
+#   bash tools/cyclesrx/verify_features_gpu.sh [attempts]
 #
-# Сравнивает результат с CPU-эталоном (build/tmp/feat_cpu.png), если он есть.
+# Compares the result with the CPU reference (build/tmp/feat_cpu.png) if present.
 set -u
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
@@ -29,17 +29,17 @@ for i in $(seq 1 "$N"); do
     timeout 300 "$B" -b --factory-startup --python "$SCRIPT" >"$log" 2>&1
   if grep -q "CYCLESRX_RESULT: OK" "$log"; then
     ok=$((ok+1))
-    echo "попытка $i: OK"
+    echo "attempt $i: OK"
     grep -a "CYCLESRX_FEATURE\|CYCLESRX_FEATURES\|CYCLESRX_BENCH\|CYCLESRX_COMPARE\|CYCLESRX_RESULT" "$log"
-    echo "картинка: $out"
+    echo "image: $out"
     exit 0
   fi
   if grep -q "EXCEPTION_ACCESS_VIOLATION" "$log"; then
-    echo "попытка $i: падение драйвера (проверьте статус хука release())"
+    echo "attempt $i: driver crash (check the release() hook status)"
   else
-    echo "попытка $i: FAIL"
+    echo "attempt $i: FAIL"
     grep -a "CYCLESRX_RESULT\|Error\|Traceback" "$log" | head -5
   fi
 done
-echo "не удалось за $N попыток"
+echo "failed after $N attempts"
 exit 1

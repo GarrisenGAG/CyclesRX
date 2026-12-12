@@ -1,18 +1,18 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
-"""Извлечение kernarg-раскладок из код-объекта gfx803.
+"""Extraction of kernarg layouts from the gfx803 code object.
 
-Зачем: драйверный HIP 5.7 отвергает запуск через `extra`, если размер буфера не
-совпадает с `kernarg_segment_size` из метаданных ядра (`hipErrorInvalidValue`).
-Поэтому раскладку надо брать из метаданных, а не угадывать.
+Why: the driver HIP 5.7 rejects a launch through `extra` when the buffer size does
+not match `kernarg_segment_size` from the kernel metadata (`hipErrorInvalidValue`).
+So the layout has to be taken from the metadata instead of guessed.
 
-Как: clang-offload-bundle -> ELF для gfx803 -> секция .note с NT_AMDGPU_METADATA
-(msgpack) -> для каждого ядра `kernarg_segment_size` и список аргументов
+How: clang-offload-bundle -> ELF for gfx803 -> .note section with NT_AMDGPU_METADATA
+(msgpack) -> for each kernel `kernarg_segment_size` and the argument list
 (`.offset`, `.size`, `.value_kind`).
 
-Выход: tools/cyclesrx/hip_shim/rx_kernargs.h (таблица для шима) и печать сводки.
+Output: tools/cyclesrx/hip_shim/rx_kernargs.h (table for the shim) and a printed summary.
 
-Запуск: python tools/cyclesrx/gen_kernargs.py [--bundle build/tmp/kernel_gfx803_elf.fatbin]
+Run: python tools/cyclesrx/gen_kernargs.py [--bundle build/tmp/kernel_gfx803_elf.fatbin]
 """
 
 import argparse
@@ -97,13 +97,13 @@ class MP:
         if c == 0xDF:
             return {self.unpack(): self.unpack()
                     for _ in range(struct.unpack(">I", self.take(4))[0])}
-        raise ValueError("msgpack: неизвестный код 0x%02X на смещении %d" % (c, self.p - 1))
+        raise ValueError("msgpack: unknown code 0x%02X at offset %d" % (c, self.p - 1))
 
 
 # --------------------------------------------------------------- bundle/ELF
 def extract_gfx803(bundle):
     if not bundle.startswith(BUNDLE_MAGIC):
-        # уже ELF
+        # already ELF
         return bundle, "raw-elf"
     p = len(BUNDLE_MAGIC)
     n = struct.unpack("<Q", bundle[p:p + 8])[0]
@@ -118,13 +118,13 @@ def extract_gfx803(bundle):
     for triple, off, size in entries:
         if "gfx803" in triple and "host" not in triple:
             return bundle[off:off + size], triple
-    raise SystemExit("нет gfx803 в bundle: %s" % [e[0] for e in entries])
+    raise SystemExit("no gfx803 in the bundle: %s" % [e[0] for e in entries])
 
 
 def elf_sections(elf):
-    """Список (name, type, offset, size) из заголовков секций ELF64."""
+    """List of (name, type, offset, size) from the ELF64 section headers."""
     if elf[:4] != b"\x7fELF":
-        raise SystemExit("не ELF")
+        raise SystemExit("not an ELF")
     e_shoff = struct.unpack("<Q", elf[0x28:0x30])[0]
     e_shentsize = struct.unpack("<H", elf[0x3A:0x3C])[0]
     e_shnum = struct.unpack("<H", elf[0x3C:0x3E])[0]
@@ -145,7 +145,7 @@ def elf_sections(elf):
 
 
 def note_metadata(elf, sections):
-    """Достаёт msgpack-описание ядер из .note (NT_AMDGPU_METADATA)."""
+    """Pulls the msgpack kernel description out of .note (NT_AMDGPU_METADATA)."""
     blobs = []
     for name, sh_type, off, size in sections:
         if sh_type != 7:  # SHT_NOTE
@@ -172,14 +172,14 @@ def main():
 
     blob = open(args.bundle, "rb").read()
     elf, triple = extract_gfx803(blob)
-    print("код-объект: %s, %d Б" % (triple, len(elf)))
+    print("code object: %s, %d bytes" % (triple, len(elf)))
     secs = elf_sections(elf)
-    print("секций: %d" % len(secs))
+    print("sections: %d" % len(secs))
 
     metas = note_metadata(elf, secs)
-    print("нот с метаданными: %d" % len(metas))
+    print("notes with metadata: %d" % len(metas))
     if not metas:
-        print("метаданные не найдены; секции: %s" % [s[0] for s in secs][:20])
+        print("no metadata found; sections: %s" % [s[0] for s in secs][:20])
         return 1
 
     kernels = []
@@ -188,7 +188,7 @@ def main():
             mp = MP(desc)
             doc = mp.unpack()
         except Exception as ex:  # noqa: BLE001
-            print("  нота %s type=%d: разбор не удался (%s)" % (name, ntype, ex))
+            print("  note %s type=%d: parsing failed (%s)" % (name, ntype, ex))
             continue
         if not isinstance(doc, dict):
             continue
@@ -212,7 +212,7 @@ def main():
             kernels.append({"name": kn, "size": size, "align": align, "args": spec})
 
     kernels.sort(key=lambda k: k["name"])
-    print("ядер с метаданными: %d" % len(kernels))
+    print("kernels with metadata: %d" % len(kernels))
 
     ps = [k for k in kernels if k["name"] == "kernel_gpu_prefix_sum"]
     if ps:
@@ -221,21 +221,21 @@ def main():
         for an, ao, asz, avk in k["args"]:
             print("   %-24s offset=%-4s size=%-4s kind=%s" % (an, ao, asz, avk))
     else:
-        print("\nkernel_gpu_prefix_sum в метаданных не найден!")
+        print("\nkernel_gpu_prefix_sum not found in the metadata!")
 
-    # сводка по размерам
+    # summary by size
     from collections import Counter
     cnt = Counter(k["size"] for k in kernels)
-    print("\nраспределение kernarg_segment_size: %s" % dict(sorted(cnt.items())))
+    print("\nkernarg_segment_size distribution: %s" % dict(sorted(cnt.items())))
 
-    # таблица для шима
+    # table for the shim
     lines = []
-    lines.append("/* Сгенерировано tools/cyclesrx/gen_kernargs.py — не править вручную.")
+    lines.append("/* Generated by tools/cyclesrx/gen_kernargs.py - do not edit by hand.")
     lines.append(" *")
-    lines.append(" * Раскладки kernarg из метаданных код-объекта gfx803. Нужны, чтобы")
-    lines.append(" * запускать ядра через `extra` (упакованный буфер), обходя баг HIP 5.7")
-    lines.append(" * в пути `kernelParams`. Размер буфера обязан совпадать с")
-    lines.append(" * kernarg_segment_size, иначе драйвер вернёт hipErrorInvalidValue.")
+    lines.append(" * Kernarg layouts from the metadata of the gfx803 code object. Needed to")
+    lines.append(" * launch kernels through `extra` (a packed buffer), bypassing the HIP 5.7")
+    lines.append(" * bug in the `kernelParams` path. The buffer size must match")
+    lines.append(" * kernarg_segment_size, otherwise the driver returns hipErrorInvalidValue.")
     lines.append(" */")
     lines.append("#define RX_KARG_MAX_ARGS 8")
     lines.append("")
@@ -251,7 +251,7 @@ def main():
     skipped = 0
     for k in kernels:
         kargs = [a for a in k["args"] if a[1] is not None and a[2] is not None]
-        # служебные hidden_* аргументы драйвер добавляет сам
+        # the driver adds the internal hidden_* arguments itself
         kargs = [a for a in kargs if not str(a[0]).startswith("hidden_")]
         if not kargs or k["size"] is None:
             skipped += 1
@@ -267,7 +267,7 @@ def main():
     lines.append("")
     with open(args.header, "w", encoding="utf-8") as f:
         f.write("\n".join(lines))
-    print("\nзаписано %s (пропущено ядер: %d)" % (args.header, skipped))
+    print("\nwrote %s (kernels skipped: %d)" % (args.header, skipped))
     return 0
 
 

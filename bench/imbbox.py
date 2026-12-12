@@ -16,7 +16,7 @@ lum = np.abs(a - b).mean(-1)
 mask = lum > 0.10
 ys, xs = np.nonzero(mask)
 print("MASK %.2f%%  bbox x=%d..%d y=%d..%d" % (100 * mask.mean(), xs.min(), xs.max(), ys.min(), ys.max()))
-# профиль по строкам: сколько пикселей маски в каждой строке (грубо, шаг 20)
+# row profile: how many mask pixels each row has (coarse, step 20)
 for y in range(0, h, 40):
     row = mask[y]
     if row.any():

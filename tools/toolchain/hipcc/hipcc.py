@@ -1,18 +1,18 @@
 #!/usr/bin/env python3
-"""hipcc-совместимая обёртка для сборки ядер Cycles под gfx803.
+"""hipcc-compatible wrapper for building Cycles kernels for gfx803.
 
-Cycles зовёт `hipcc <cflags> -I <src> --genco <kernel.cpp> -o <out> <common_cflags>`
-и ожидает на выходе файл, который примет hipModuleLoadData.
+Cycles calls `hipcc <cflags> -I <src> --genco <kernel.cpp> -o <out> <common_cflags>`
+and expects a file that hipModuleLoadData will accept.
 
-Что делает обёртка:
-  * выкидывает `--genco` (в апстрим-clang 17 такой опции нет, это патч ROCm);
-  * добавляет `-x hip --rocm-path=<HIP SDK> --cuda-device-only -c`;
-  * подкладывает STL от VS 17.8 (`-isystem`), потому что MSVC STL 14.52
-    отказывается компилироваться clang'ом 17 (error STL1000);
-  * прокидывает остальные флаги как есть.
+What the wrapper does:
+  * drops `--genco` (upstream clang 17 has no such option, it is a ROCm patch);
+  * adds `-x hip --rocm-path=<HIP SDK> --cuda-device-only -c`;
+  * supplies the STL from VS 17.8 (`-isystem`), because MSVC STL 14.52
+    refuses to compile with clang 17 (error STL1000);
+  * passes the remaining flags through as is.
 
-Результат clang -c (clang offload bundle) драйверный HIP-рантайм принимает
-напрямую — проверено tools/exp-gfx803.
+The driver HIP runtime accepts the result of clang -c (clang offload bundle)
+directly, verified with tools/exp-gfx803.
 """
 
 import os
@@ -35,7 +35,7 @@ def main(argv):
 
     clang = os.path.join(SDK, "bin", "clang++.exe")
     if not os.path.isfile(clang):
-        sys.stderr.write("hipcc-gfx803: clang++ не найден в %s\n" % clang)
+        sys.stderr.write("hipcc-gfx803: clang++ not found in %s\n" % clang)
         return 1
 
     cmd = [clang, "-x", "hip", "--rocm-path=" + SDK, "--cuda-device-only", "-O2",

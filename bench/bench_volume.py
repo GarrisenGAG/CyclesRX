@@ -1,4 +1,4 @@
-"""Замер объёмного рендера: куб с Principled Volume, GPU vs CPU.
+"""Measure volumetric render time: cube with Principled Volume, GPU vs CPU.
 
   bench_volume.py <GPU|CPU> <out.png> <samples>
 """

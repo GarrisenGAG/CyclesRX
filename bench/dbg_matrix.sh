@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Матрица диагностических режимов ядра (transparent_max_bounces 30..34):
-#   30 — сток, 31 — фиксированная visibility, 33 — «никогда не перекрыто»,
-#   34 — принудительный transparent-путь.
-# Сравнивает долю чёрных пикселей с CPU-эталоном.
+# Kernel diagnostic mode matrix (transparent_max_bounces 30..34):
+#   30 = stock, 31 = fixed visibility, 33 = "never occluded",
+#   34 = forced transparent path.
+# Compares the black pixel fraction against the CPU reference.
 set -u
 cd "$(dirname "$0")/../.." || exit 1
 BL="${CYCLESRX_BLENDER:-C:/Program Files (x86)/Steam/steamapps/common/Blender}/blender.exe"

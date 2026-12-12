@@ -1,34 +1,34 @@
-# Методика замеров
+# Measurement method
 
-## Что и как мерим
+## What we measure and how
 
-| Метрика | Как снимаем |
+| Metric | How we take it |
 |---|---|
-| Время кадра | `cycles` с `-f 1` и фиксированными spp/разрешением, 3 прогона, берём медиану |
-| Пиковое потребление VRAM | `--debug-cycles` + лог аллокаций, либо внешний монитор |
-| Время компиляции ядра | лог `Kernel compilation finished in X s` (JIT-путь) |
-| Стабильность | 20 кадров подряд, проверка `hipGetLastError`, отсутствие TDR |
+| Frame time | `cycles` with `-f 1` and fixed spp/resolution, 3 runs, we take the median |
+| Peak VRAM use | `--debug-cycles` plus the allocation log, or an external monitor |
+| Kernel compile time | the `Kernel compilation finished in X s` log line (JIT path) |
+| Stability | 20 frames in a row, `hipGetLastError` check, no TDR |
 
-Железо фиксировано: RX 580 2048SP (32 CU, 8 ГБ), 8 потоков CPU, Windows 11 26200.
-Драйвер — указывать версию в каждой строке результатов.
+Hardware is fixed: RX 580 2048SP (32 CU, 8 GB), 8 CPU threads, Windows 11 26200.
+Driver: state the version in every result row.
 
-## Сцены
+## Scenes
 
-1. **BMW27** — классический бенчмарк Cycles, ~250k треугольников, HDRI.
-2. **Classroom** — много света и стекла.
-3. **Simple diffuse/glass** — наша собственная сцена для смоук-тестов.
-4. **Heavy instancing** — проверка памяти/инстансинга (например, forest scatter).
-5. **Volume scene** — проверка объёмов (худшее место для split-кернелов).
+1. **BMW27**: the classic Cycles benchmark, ~250k triangles, HDRI.
+2. **Classroom**: lots of light and glass.
+3. **Simple diffuse/glass**: our own scene for smoke tests.
+4. **Heavy instancing**: memory/instancing check (for example, forest scatter).
+5. **Volume scene**: volume check (the worst case for split kernels).
 
-Разрешения: 640×360 (смоук), 1280×720 (сравнение), 1920×1080 (если хватает времени).
+Resolutions: 640×360 (smoke), 1280×720 (comparison), 1920×1080 (if time allows).
 
-## Что с чем сравниваем
+## What we compare against
 
-- **CPU** (8 потоков, тот же Cycles 5.3) — эталон корректности.
-- **Blender 2.93 LTS OpenCL** — эталон скорости «как было в 2021».
-- **Наш HIP-бекенд на gfx803** — то, что меряем.
+- **CPU** (8 threads, the same Cycles 5.3): correctness reference.
+- **Blender 2.93 LTS OpenCL**: speed reference, "how it was in 2021".
+- **Our HIP backend on gfx803**: the thing we measure.
 
-## Формат результатов
+## Result format
 
 `bench/results.csv`:
 
@@ -36,21 +36,21 @@
 date,config,scene,res,spp,time_s,vram_mb,driver,runtime,notes
 ```
 
-Пример (значения — заполняются реальными прогонами, не выдумываются):
+Example (values come from real runs, they are not invented):
 
 ```
 2026-12-01,opencl-microbench,fma-loop,1048576,64,0.005,16,31.0.21925.1001,amd-opencl-3584,"1048.7 GFLOP/s"
 ```
 
-Правило: в CSV попадают только реальные прогоны. Если прогон не удался — строка не
-добавляется, причина пишется в `docs/11-full-dossier.md`.
+Rule: only real runs go into the CSV. If a run fails, we do not add the row and write the reason
+into `docs/11-full-dossier.md`.
 
-## Уже полученные числа (разведка)
+## Numbers we already have (recon)
 
-| Конфигурация | Что | Результат |
+| Configuration | What | Result |
 |---|---|---|
-| OpenCL 2.0 (AMD-APP 3584.0) | компиляция тривиального ядра | 51 мс |
-| OpenCL 2.0 | FMA-цикл, 1M float4 × 64 итерации | 0.512 мс → 1048.7 GFLOP/s |
-| HIP 5.7 (драйвер) | загрузка/запуск gfx803 код-объекта | OK (42.0) |
+| OpenCL 2.0 (AMD-APP 3584.0) | compiling a trivial kernel | 51 ms |
+| OpenCL 2.0 | FMA loop, 1M float4 × 64 iterations | 0.512 ms → 1048.7 GFLOP/s |
+| HIP 5.7 (driver) | load/run of a gfx803 code object | OK (42.0) |
 
-Эти числа — точка отсчёта «железо живое», а не результат Cycles.
+These numbers are the "hardware is alive" reference point, not a Cycles result.
